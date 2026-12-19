@@ -2,7 +2,7 @@
 
 A collection of self-contained single-file HTML 3D models. Each model is 100% offline and portable: no external scripts, no CDN, no network requests. Just open the HTML file in any browser.
 
-**Models in the collection: 7**
+**Models in the collection: 8**
 
 | Model | File |
 |---|---|
@@ -13,3 +13,4 @@ A collection of self-contained single-file HTML 3D models. Each model is 100% of
 | KV-2 (152 mm M-10) | [KV-2.html](KV-2.html) |
 | Tiger I | [Tiger-1.html](Tiger-1.html) |
 | Tiger II | [Tiger-2.html](Tiger-2.html) |
+| Object 279 (e) | [Object-279e.html](Object-279e.html) |
