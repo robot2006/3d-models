@@ -1,2 +1,15 @@
-# 3d-models
-Self-contained single-file HTML 3D models. 100% offline and portable, just open the file in a browser.
+# 3D Models
+
+A collection of self-contained single-file HTML 3D models. Each model is 100% offline and portable: no external scripts, no CDN, no network requests. Just open the HTML file in any browser.
+
+**Models in the collection: 7**
+
+| Model | File |
+|---|---|
+| Pz.Kpfw. VIII Maus | [Maus.html](Maus.html) |
+| 12,8 cm Flakzwilling 40 | [Flak-Zwilling.html](Flak-Zwilling.html) |
+| 12,8 cm Flak 40 | [Flak-40.html](Flak-40.html) |
+| 8,8 cm Flak 41 | [Flak-41.html](Flak-41.html) |
+| KV-2 (152 mm M-10) | [KV-2.html](KV-2.html) |
+| Tiger I | [Tiger-1.html](Tiger-1.html) |
+| Tiger II | [Tiger-2.html](Tiger-2.html) |

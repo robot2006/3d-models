@@ -1,0 +1,700 @@
+<!DOCTYPE html>
+<html lang="hu"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>8,8 cm Flak 41</title>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#8e9a9e;font:13px Bahnschrift,"DIN Alternate",system-ui,sans-serif}
+canvas{display:block;width:100%;height:100%;touch-action:none}
+#p{position:fixed;left:10px;right:10px;bottom:10px;max-width:340px;background:#202421e8;color:#e6e1cf;padding:10px 12px;border:1px solid #77745f}
+h1{font-size:17px;margin:0 0 6px}
+label{display:flex;gap:8px;align-items:center;margin:4px 0}
+label span{width:112px}input{flex:1;accent-color:#c7a94f}
+button,select{font:inherit;background:#3b423b;color:inherit;border:1px solid #77745f;padding:6px 10px;margin:4px 3px 0 0;cursor:pointer}
+#f{display:block;width:100%;margin-top:20px;padding:14px;font-size:17px;background:#8a3b25;touch-action:manipulation}
+</style></head><body>
+<div id="p"><h1>8,8 cm Flak 41 (L/74)</h1>
+<button id="s">Pajzs elrejtése</button>
+<select id="c" aria-label="Festés">
+  <option value="#a58d55">Sötétsárga</option>
+  <option value="#53595b" selected>Páncélszürke</option>
+  <option value="#c9c9c0">Téli fehér</option>
+</select>
+<label><span id="el">Emelés 15°</span><input id="e" type="range" min="-3" max="90" value="15"></label>
+<label><span id="tl">Oldalirány 0°</span><input id="t" type="range" min="-180" max="180" value="0"></label>
+<button id="f">Tűz!</button></div>
+<canvas id="cv"></canvas>
+
+<script>
+(()=>{
+'use strict';
+const cv=document.getElementById('cv');
+const gl=cv.getContext('webgl',{antialias:true,alpha:false});
+const extAniso=gl.getExtension('EXT_texture_filter_anisotropic');
+
+// ---- Vektor & Mátrix segédek ----
+const V3={
+  sub:(a,b)=>[a[0]-b[0],a[1]-b[1],a[2]-b[2]],
+  add:(a,b)=>[a[0]+b[0],a[1]+b[1],a[2]+b[2]],
+  scale:(a,s)=>[a[0]*s,a[1]*s,a[2]*s],
+  dot:(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2],
+  cross:(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]],
+  norm:a=>{const l=Math.hypot(a[0],a[1],a[2])||1;return[a[0]/l,a[1]/l,a[2]/l]}
+};
+const M4={
+  id:(o=new Float32Array(16))=>{o.set([1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1]);return o},
+  mul:(o,a,b)=>{
+    for(let c=0;c<4;c++)for(let r=0;r<4;r++)
+      o[c*4+r]=a[r]*b[c*4]+a[4+r]*b[c*4+1]+a[8+r]*b[c*4+2]+a[12+r]*b[c*4+3];
+    return o;
+  },
+  persp:(fov,asp,n,f)=>{
+    const s=1/Math.tan(fov*Math.PI/360),nf=1/(n-f);
+    return new Float32Array([s/asp,0,0,0, 0,s,0,0, 0,0,(f+n)*nf,-1, 0,0,2*f*n*nf,0]);
+  },
+  ortho:(l,r,b,t,n,f)=>new Float32Array([2/(r-l),0,0,0, 0,2/(t-b),0,0, 0,0,-2/(f-n),0, -(r+l)/(r-l),-(t+b)/(t-b),-(f+n)/(f-n),1]),
+  lookAt:(eye,tgt,up)=>{
+    const z=V3.norm(V3.sub(eye,tgt)),x=V3.norm(V3.cross(up,z)),y=V3.cross(z,x);
+    return new Float32Array([x[0],y[0],z[0],0, x[1],y[1],z[1],0, x[2],y[2],z[2],0,
+      -V3.dot(x,eye),-V3.dot(y,eye),-V3.dot(z,eye),1]);
+  },
+  compose:(o,p,r,s)=>{
+    const cx=Math.cos(r[0]),sx=Math.sin(r[0]),cy=Math.cos(r[1]),sy=Math.sin(r[1]),cz=Math.cos(r[2]),sz=Math.sin(r[2]);
+    const m00=cy*cz, m01=cx*sz+sx*sy*cz, m02=sx*sz-cx*sy*cz;
+    const m10=-cy*sz, m11=cx*cz-sx*sy*sz, m12=sx*cz+cx*sy*sz;
+    const m20=sy, m21=-sx*cy, m22=cx*cy;
+    o[0]=m00*s[0];o[1]=m01*s[0];o[2]=m02*s[0];o[3]=0;
+    o[4]=m10*s[1];o[5]=m11*s[1];o[6]=m12*s[1];o[7]=0;
+    o[8]=m20*s[2];o[9]=m21*s[2];o[10]=m22*s[2];o[11]=0;
+    o[12]=p[0];o[13]=p[1];o[14]=p[2];o[15]=1;
+    return o;
+  },
+  norm3:(o,m)=>{
+    const a00=m[0],a01=m[4],a02=m[8],a10=m[1],a11=m[5],a12=m[9],a20=m[2],a21=m[6],a22=m[10];
+    const c00=a11*a22-a12*a21,c01=-(a10*a22-a12*a20),c02=a10*a21-a11*a20;
+    const c10=-(a01*a22-a02*a21),c11=a00*a22-a02*a20,c12=-(a00*a21-a01*a20);
+    const c20=a01*a12-a02*a11,c21=-(a00*a12-a02*a10),c22=a00*a11-a01*a10;
+    const d=1/((a00*c00+a01*c01+a02*c02)||1);
+    o[0]=c00*d;o[1]=c10*d;o[2]=c20*d;
+    o[3]=c01*d;o[4]=c11*d;o[5]=c21*d;
+    o[6]=c02*d;o[7]=c12*d;o[8]=c22*d;
+    return o;
+  },
+  mulVec4:(m,v)=>[
+    m[0]*v[0]+m[4]*v[1]+m[8]*v[2]+m[12]*v[3],
+    m[1]*v[0]+m[5]*v[1]+m[9]*v[2]+m[13]*v[3],
+    m[2]*v[0]+m[6]*v[1]+m[10]*v[2]+m[14]*v[3]
+  ]
+};
+
+// ---- WebGL Shaderek (Three.js r149 legacyMode + ACESFilmic + PBR + PCF 2048px árnyék) ----
+function compile(type,src){const s=gl.createShader(type);gl.shaderSource(s,src);gl.compileShader(s);return s}
+function link(vs,fs){const p=gl.createProgram();gl.attachShader(p,compile(gl.VERTEX_SHADER,vs));gl.attachShader(p,compile(gl.FRAGMENT_SHADER,fs));gl.linkProgram(p);return p}
+
+const shProg=link(
+  `attribute vec3 aPos;uniform mat4 uLightVP,uModel;
+   void main(){gl_Position=uLightVP*uModel*vec4(aPos,1.0);}`,
+  `precision highp float;
+   vec4 packDepth(float v){
+     vec3 f=vec3(16777216.0,65536.0,256.0);
+     vec4 r=vec4(fract(v*f),v);r.yzw-=r.xyz*(1.0/256.0);return r*(256.0/255.0);
+   }
+   void main(){gl_FragColor=packDepth(gl_FragCoord.z);}`
+);
+
+const mainProg=link(
+  `attribute vec3 aPos,aNorm;attribute vec2 aUv;
+   uniform mat4 uVP,uModel,uLightVP;uniform mat3 uNormMat;
+   varying vec3 vWPos,vNorm;varying vec2 vUv;varying vec4 vShPos;
+   void main(){
+     vec4 wp=uModel*vec4(aPos,1.0);
+     vWPos=wp.xyz;vNorm=normalize(uNormMat*aNorm);vUv=aUv;
+     vShPos=uLightVP*wp;
+     gl_Position=uVP*wp;
+   }`,
+  `precision highp float;
+   varying vec3 vWPos,vNorm;varying vec2 vUv;varying vec4 vShPos;
+   uniform vec3 uColor,uEye,uFlashPos,uFogCol;
+   uniform float uMetal,uRough,uAlpha,uUnlit,uHasTex,uFlashInt,uFogOn,uAdditive,uTwoSide;
+   uniform vec2 uUvOff;
+   uniform sampler2D uTex,uShadow;
+
+   vec3 sRGBToLin(vec3 c){return mix(c*0.07739938,pow(c*0.9478673+0.0521327,vec3(2.4)),step(vec3(0.04045),c));}
+   vec3 linToSRGB(vec3 c){return mix(c*12.92,pow(c,vec3(0.41666))*1.055-0.055,step(vec3(0.0031308),c));}
+   vec3 RRTAndODTFit(vec3 v){vec3 a=v*(v+0.0245786)-0.000090537;vec3 b=v*(0.983729*v+0.4329510)+0.238081;return a/b;}
+   vec3 ACESFilmic(vec3 col){
+     mat3 inp=mat3(
+       vec3(0.59719, 0.07600, 0.02840),
+       vec3(0.35458, 0.90834, 0.13383),
+       vec3(0.04823, 0.01566, 0.83777)
+     );
+     mat3 outp=mat3(
+       vec3( 1.60475, -0.10208, -0.00327),
+       vec3(-0.53108,  1.10813, -0.07276),
+       vec3(-0.07367, -0.00605,  1.07602)
+     );
+     col=inp*(col/0.6);col=RRTAndODTFit(col);return clamp(outp*col,0.0,1.0);
+   }
+   float unpackDepth(vec4 v){return dot(v,(255.0/256.0)/vec4(16777216.0,65536.0,256.0,1.0));}
+   float getShadow(vec3 n){
+     vec3 p=vShPos.xyz/vShPos.w*0.5+0.5;
+     if(p.x<0.0||p.x>1.0||p.y<0.0||p.y>1.0||p.z>1.0)return 1.0;
+     float bias=max(0.0018*(1.0-dot(n,normalize(vec3(6.0,10.0,5.0)))),0.0006);
+     float sh=0.0,t=1.0/2048.0;
+     for(int x=-1;x<=1;x++)for(int y=-1;y<=1;y++){
+       float d=unpackDepth(texture2D(uShadow,p.xy+vec2(float(x),float(y))*t));
+       sh+=p.z-bias>d?0.0:1.0;
+     }
+     return sh/9.0;
+   }
+   vec3 evalGGX(vec3 N,vec3 V,vec3 L,vec3 F0,float rough){
+     vec3 H=normalize(L+V);
+     float ndl=max(dot(N,L),0.0),ndv=max(dot(N,V),0.001),ndh=max(dot(N,H),0.0),vdh=max(dot(V,H),0.0);
+     float a=max(rough*rough,0.003);float a2=a*a;
+     float d=ndh*ndh*(a2-1.0)+1.0;
+     float D=a2/(3.14159265*d*d);
+     float gv=ndl*sqrt(a2+(1.0-a2)*ndv*ndv),gl=ndv*sqrt(a2+(1.0-a2)*ndl*ndl);
+     float G=0.5/max(gv+gl,1e-5);
+     vec3 F=F0+(1.0-F0)*pow(1.0-vdh,5.0);
+     return F*(D*G);
+   }
+   void main(){
+     vec2 uv=vUv+uUvOff;
+     vec4 tex=uHasTex>0.5?texture2D(uTex,uv):vec4(1.0);
+     vec3 alb=uColor*(uHasTex>0.5?sRGBToLin(tex.rgb):vec3(1.0));
+     float alpha=uAlpha*tex.a;
+     if(alpha<0.02)discard;
+     vec3 col;
+     if(uUnlit>0.5){
+       col=alb;
+     }else{
+       vec3 N=normalize(vNorm);
+       if(uTwoSide>0.5&&!gl_FrontFacing)N=-N;
+       vec3 V=normalize(uEye-vWPos);
+       vec3 L1=normalize(vec3(6.0,10.0,5.0)),L2=normalize(vec3(-6.0,4.0,-7.0));
+       float sh=getShadow(N);
+       // flak37.html pontos fények: Hemisphere(#dce8f0, #4d5a30, 0.75) + Dir1(#fff0d5, 1.9) + Dir2(#b8ccff, 0.5)
+       vec3 skyCol=vec3(0.863,0.910,0.941),gndCol=vec3(0.302,0.353,0.188);
+       vec3 hemiIrr=mix(gndCol,skyCol,N.y*0.5+0.5)*0.75*3.14159265;
+       vec3 diff=alb*(1.0-uMetal);
+       vec3 F0=mix(vec3(0.04),alb,uMetal);
+       float ndl1=max(dot(N,L1),0.0),ndl2=max(dot(N,L2),0.0);
+       vec3 c1=vec3(1.0,0.941,0.835)*1.9*3.14159265*sh;
+       vec3 c2=vec3(0.722,0.800,1.0)*0.5*3.14159265;
+       col=hemiIrr*(diff/3.14159265)
+          +ndl1*c1*(diff/3.14159265+evalGGX(N,V,L1,F0,uRough))
+          +ndl2*c2*(diff/3.14159265+evalGGX(N,V,L2,F0,uRough));
+       if(uFlashInt>0.01){
+         vec3 flv=uFlashPos-vWPos;float d=length(flv);
+         float att=max(0.0,1.0-d/11.0);att=att*att*uFlashInt;
+         col+=max(dot(N,normalize(flv)),0.0)*(diff/3.14159265)*vec3(1.0,0.647,0.251)*att*3.14159265;
+       }
+     }
+     if(uAdditive<0.5){
+       col=ACESFilmic(col);
+       col=linToSRGB(clamp(col,0.0,1.0));
+     }
+     if(uFogOn>0.5){
+       float fd=smoothstep(22.0,60.0,length(uEye-vWPos));
+       col=mix(col,uFogCol,fd);
+     }
+     gl_FragColor=vec4(clamp(col,0.0,1.0),alpha);
+   }`
+);
+
+function getLocs(p,names){const o={};for(const n of names)o[n]=gl.getUniformLocation(p,n);return o}
+const shU=getLocs(shProg,['uLightVP','uModel']),shA=gl.getAttribLocation(shProg,'aPos');
+const mU=getLocs(mainProg,['uVP','uModel','uNormMat','uLightVP','uEye','uColor','uTex','uHasTex','uUvOff','uShadow','uMetal','uRough','uAlpha','uUnlit','uFlashPos','uFlashInt','uFogCol','uFogOn','uAdditive','uTwoSide']);
+const mA={p:gl.getAttribLocation(mainProg,'aPos'),n:gl.getAttribLocation(mainProg,'aNorm'),u:gl.getAttribLocation(mainProg,'aUv')};
+
+const SH_SIZE=2048,shFB=gl.createFramebuffer(),shTex=gl.createTexture(),shRB=gl.createRenderbuffer();
+gl.bindTexture(gl.TEXTURE_2D,shTex);
+gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,SH_SIZE,SH_SIZE,0,gl.RGBA,gl.UNSIGNED_BYTE,null);
+gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);
+gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+gl.bindRenderbuffer(gl.RENDERBUFFER,shRB);gl.renderbufferStorage(gl.RENDERBUFFER,gl.DEPTH_COMPONENT16,SH_SIZE,SH_SIZE);
+gl.bindFramebuffer(gl.FRAMEBUFFER,shFB);
+gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,shTex,0);
+gl.framebufferRenderbuffer(gl.FRAMEBUFFER,gl.DEPTH_ATTACHMENT,gl.RENDERBUFFER,shRB);
+gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+
+function makeTex(cnv,rep=true,aniso=false){
+  const t=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,t);
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,true);
+  gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,cnv);
+  gl.generateMipmap(gl.TEXTURE_2D);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,rep?gl.REPEAT:gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,rep?gl.REPEAT:gl.CLAMP_TO_EDGE);
+  if(aniso&&extAniso)gl.texParameterf(gl.TEXTURE_2D,extAniso.TEXTURE_MAX_ANISOTROPY_EXT,8);
+  return t;
+}
+function hex2rgb(h){const n=parseInt(h.slice(1),16);return[((n>>16)&255)/255,((n>>8)&255)/255,(n&255)/255]}
+
+function noiseTex(base,n,sp){const c=document.createElement('canvas');c.width=c.height=512;const g=c.getContext('2d');
+  g.fillStyle=base;g.fillRect(0,0,512,512);
+  for(let i=0;i<n;i++){const v=Math.random()<.5?0:255;g.fillStyle=`rgba(${v},${v},${v},${Math.random()*sp})`;
+    g.beginPath();g.arc(Math.random()*512,Math.random()*512,Math.random()**3*14+.6,0,7);g.fill()}
+  return makeTex(c,true,true);
+}
+
+const wear=noiseTex('#e4e4e4',5000,.11),groundTex=noiseTex('#5b7232',9000,.14);
+const Mat=(col,m=.35,r=.55,tex=wear,ext={})=>({color:hex2rgb(col),metal:m,rough:r,tex,alpha:1,unlit:0,additive:0,fog:1,twoSide:0,uvOff:[0,0],...ext});
+const paint=Mat('#53595b'),dark=Mat('#2b2c29',.6,.5),steel=Mat('#8d9092',.85,.3),brass=Mat('#b08a42',.8,.35),
+  leather=Mat('#4a2f1f',0,.8),white=Mat('#e8e4d6',0,.7),bore=Mat('#050505',0,1,null,{unlit:1});
+
+function uploadGeo(pos,norm,uv){
+  const makeBuf=(arr,sz)=>{const b=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,b);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(arr),gl.STATIC_DRAW);return{b,sz}};
+  return{p:makeBuf(pos,3),n:makeBuf(norm,3),u:makeBuf(uv,2),count:pos.length/3};
+}
+function hexaGeo(bbl,bbr,fbr,fbl,btl,btr,ftr,ftl){
+  const pos=[],norm=[],uvs=[];
+  const q=(a,b,c,d,uM)=>{
+    const n=V3.norm(V3.cross(V3.sub(b,a),V3.sub(c,a)));
+    for(const v of[a,b,c,a,c,d]){pos.push(v[0],v[1],v[2]);norm.push(...n);uvs.push(uM===1?v[2]*.3:v[0]*.3,uM===0?v[2]*.3:v[1]*.3)}
+  };
+  q(btl,btr,ftr,ftl,0);q(bbl,fbl,fbr,bbr,0);q(fbl,ftl,ftr,fbr,1);q(bbr,btr,btl,bbl,1);q(fbr,ftr,btr,bbr,2);q(bbl,btl,ftl,fbl,2);
+  return uploadGeo(pos,norm,uvs);
+}
+function boxGeo(w,h,d){const x=w/2,y=h/2,z=d/2;return hexaGeo([-x,-y,-z],[-x,-y,z],[x,-y,z],[x,-y,-z],[-x,y,-z],[-x,y,z],[x,y,z],[x,y,-z])}
+function cylGeo(r1,r2,h,n=24,open=false){
+  const pos=[],norm=[],uvs=[],y0=-h/2,y1=h/2,sl=(r1-r2)/h;
+  const pushQ=(a,b,c,d,na,nb,nc,nd,ua,ub,uc,ud)=>{pos.push(...a,...b,...c,...a,...c,...d);norm.push(...na,...nb,...nc,...na,...nc,...nd);uvs.push(...ua,...ub,...uc,...ua,...uc,...ud)};
+  for(let i=0;i<n;i++){
+    const a0=i/n*6.283185,a1=(i+1)/n*6.283185,s0=Math.sin(a0),c0=Math.cos(a0),s1=Math.sin(a1),c1=Math.cos(a1);
+    const n0=V3.norm([s0,sl,c0]),n1=V3.norm([s1,sl,c1]);
+    pushQ([r2*s0,y1,r2*c0],[r1*s0,y0,r1*c0],[r1*s1,y0,r1*c1],[r2*s1,y1,r2*c1],n0,n0,n1,n1,[i/n,1],[i/n,0],[(i+1)/n,0],[(i+1)/n,1]);
+    if(!open&&r2>0){pos.push(0,y1,0,r2*s0,y1,r2*c0,r2*s1,y1,r2*c1);norm.push(0,1,0,0,1,0,0,1,0);uvs.push(.5,.5,c0*.5+.5,s0*.5+.5,c1*.5+.5,s1*.5+.5)}
+    if(!open&&r1>0){pos.push(0,y0,0,r1*s1,y0,r1*c1,r1*s0,y0,r1*c0);norm.push(0,-1,0,0,-1,0,0,-1,0);uvs.push(.5,.5,c1*.5+.5,s1*.5+.5,c0*.5+.5,s0*.5+.5)}
+  }
+  return uploadGeo(pos,norm,uvs);
+}
+function latheGeo(pts,n=36){
+  const pos=[],norm=[],uvs=[],pn=[];
+  for(let j=0;j<pts.length;j++){
+    const p0=pts[Math.max(0,j-1)],p1=pts[Math.min(pts.length-1,j+1)],dr=p1[0]-p0[0],dy=p1[1]-p0[1],l=Math.hypot(dr,dy)||1;
+    pn.push([dy/l,-dr/l]);
+  }
+  for(let j=0;j<pts.length-1;j++){
+    const[r0,y0]=pts[j],[r1,y1]=pts[j+1],[nr0,ny0]=pn[j],[nr1,ny1]=pn[j+1];
+    for(let i=0;i<n;i++){
+      const a0=i/n*6.283185,a1=(i+1)/n*6.283185,s0=Math.sin(a0),c0=Math.cos(a0),s1=Math.sin(a1),c1=Math.cos(a1);
+      const p00=[r0*s0,y0,r0*c0],p10=[r1*s0,y1,r1*c0],p11=[r1*s1,y1,r1*c1],p01=[r0*s1,y0,r0*c1];
+      const n00=[nr0*s0,ny0,nr0*c0],n10=[nr1*s0,ny1,nr1*c0],n11=[nr1*s1,ny1,nr1*c1],n01=[nr0*s1,ny0,nr0*c1];
+      pos.push(...p10,...p00,...p01,...p10,...p01,...p11);norm.push(...n10,...n00,...n01,...n10,...n01,...n11);
+      uvs.push(i/n,(j+1)/pts.length,i/n,j/pts.length,(i+1)/n,j/pts.length,i/n,(j+1)/pts.length,(i+1)/n,j/pts.length,(i+1)/n,(j+1)/pts.length);
+    }
+  }
+  return uploadGeo(pos,norm,uvs);
+}
+function torusGeo(R,r,nR=32,nr=8,arc=6.283185){
+  const pos=[],norm=[],uvs=[];
+  const pt=(u,v)=>{const th=u*arc,ph=v*6.283185,ct=Math.cos(th),st=Math.sin(th),cp=Math.cos(ph),sp=Math.sin(ph);
+    return[[(R+r*cp)*ct,(R+r*cp)*st,r*sp],[cp*ct,cp*st,sp],[u,v]]};
+  for(let i=0;i<nR;i++)for(let j=0;j<nr;j++){
+    const a=pt(i/nR,j/nr),b=pt((i+1)/nR,j/nr),c=pt((i+1)/nR,(j+1)/nr),d=pt(i/nR,(j+1)/nr);
+    pos.push(...a[0],...b[0],...c[0],...a[0],...c[0],...d[0]);norm.push(...a[1],...b[1],...c[1],...a[1],...c[1],...d[1]);uvs.push(...a[2],...b[2],...c[2],...a[2],...c[2],...d[2]);
+  }
+  return uploadGeo(pos,norm,uvs);
+}
+function sphereGeo(r,w=16,h=10){
+  const pos=[],norm=[],uvs=[];
+  for(let j=0;j<h;j++)for(let i=0;i<w;i++){
+    const pt=(u,v)=>{const ph=v*Math.PI,th=u*6.283185,x=-Math.cos(th)*Math.sin(ph),y=Math.cos(ph),z=Math.sin(th)*Math.sin(ph);return[[x*r,y*r,z*r],[x,y,z],[u,1-v]]};
+    const a=pt(i/w,j/h),b=pt(i/w,(j+1)/h),c=pt((i+1)/w,(j+1)/h),d=pt((i+1)/w,j/h);
+    pos.push(...a[0],...b[0],...c[0],...a[0],...c[0],...d[0]);norm.push(...a[1],...b[1],...c[1],...a[1],...c[1],...d[1]);uvs.push(...a[2],...b[2],...c[2],...a[2],...c[2],...d[2]);
+  }
+  return uploadGeo(pos,norm,uvs);
+}
+function icoGeo(r){
+  const t=(1+Math.sqrt(5))/2,v0=[[-1,t,0],[1,t,0],[-1,-t,0],[1,-t,0],[0,-1,t],[0,1,t],[0,-1,-t],[0,1,-t],[t,0,-1],[t,0,1],[-t,0,-1],[-t,0,1]].map(V3.norm);
+  const f=[[0,11,5],[0,5,1],[0,1,7],[0,7,10],[0,10,11],[1,5,9],[5,11,4],[11,10,2],[10,7,6],[7,1,8],[3,9,4],[3,4,2],[3,2,6],[3,6,8],[3,8,9],[4,9,5],[2,4,11],[6,2,10],[8,6,7],[9,8,1]];
+  const pos=[],norm=[],uvs=[],mid=(a,b)=>V3.norm(V3.add(a,b));
+  const sub=(a,b,c)=>{const n=V3.norm(V3.cross(V3.sub(b,a),V3.sub(c,a)));for(const p of[a,b,c]){pos.push(p[0]*r,p[1]*r,p[2]*r);norm.push(...n);uvs.push(0,0)}};
+  for(const[i,j,k]of f){const a=v0[i],b=v0[j],c=v0[k],ab=mid(a,b),bc=mid(b,c),ca=mid(c,a);sub(a,ab,ca);sub(b,bc,ab);sub(c,ca,bc);sub(ab,bc,ca)}
+  return uploadGeo(pos,norm,uvs);
+}
+function planeGeo(w,h,uScale=1){
+  const x=w/2,y=h/2;
+  return uploadGeo([-x,-y,0,x,-y,0,x,y,0,-x,-y,0,x,y,0,-x,y,0],[0,0,1,0,0,1,0,0,1,0,0,1,0,0,1,0,0,1],[0,0,uScale,0,uScale,uScale,0,0,uScale,uScale,0,uScale]);
+}
+
+// ---- Színtérgráf (öröklődő láthatósággal: wVis) ----
+const sceneNodes=[],opaqueList=[],puffList=[],addList=[];
+function node(p=null){const n={p,ch:[],pos:[0,0,0],rot:[0,0,0],scale:[1,1,1],mat:M4.id(),world:M4.id(),matOv:null,geo:null,material:null,vis:true,wVis:true,shadow:true};if(p)p.ch.push(n);else sceneNodes.push(n);return n}
+function add(p,geo,material,x=0,y=0,z=0,list=opaqueList){const n=node(p);n.geo=geo;n.material=material;n.pos=[x,y,z];list.push(n);return n}
+const _boxG=boxGeo(1,1,1);
+function box(p,w,h,d,m,x=0,y=0,z=0){const n=add(p,_boxG,m,x,y,z);n.scale=[w,h,d];return n}
+function cyl(p,r,h,m,x=0,y=0,z=0,ax='y',r2=r,segs=24){
+  const n=add(p,cylGeo(r,r2,h,segs),m,x,y,z);
+  if(ax==='x')n.rot[2]=-Math.PI/2;if(ax==='z')n.rot[0]=Math.PI/2;return n;
+}
+function rod(p,a,b,r,m){
+  const d=V3.sub(b,a),len=Math.hypot(...d)||.001,up=V3.norm(d);
+  const ref=Math.abs(up[1])>.95?[1,0,0]:[0,1,0],rt=V3.norm(V3.cross(ref,up)),fw=V3.cross(up,rt);
+  const mid=V3.scale(V3.add(a,b),.5),n=add(p,cylGeo(r,r,len,10),m);
+  n.matOv=new Float32Array([rt[0],rt[1],rt[2],0, up[0],up[1],up[2],0, fw[0],fw[1],fw[2],0, mid[0],mid[1],mid[2],1]);
+  return n;
+}
+function orientUp(n,pos,dir){
+  const up=V3.norm(dir),ref=Math.abs(up[1])>.95?[1,0,0]:[0,1,0],rt=V3.norm(V3.cross(ref,up)),fw=V3.cross(up,rt);
+  n.matOv=new Float32Array([rt[0],rt[1],rt[2],0, up[0],up[1],up[2],0, fw[0],fw[1],fw[2],0, pos[0],pos[1],pos[2],1]);
+}
+function bolts(p,n,rad,x,y,z,ax='y',s=.02){
+  for(let i=0;i<n;i++){const a=i/n*6.283,u=Math.cos(a)*rad,v=Math.sin(a)*rad;
+    cyl(p,s,s*1.3,dark,x+(ax=='x'?0:u),y+(ax=='y'?0:ax=='x'?u:v),z+(ax=='z'?0:v),ax,s,6)}
+}
+function wheel(p,x,y,z,r,ax){
+  const g=node(p);g.pos=[x,y,z];
+  add(g,torusGeo(r,.018,28,8),dark);
+  for(let i=0;i<4;i++){const a=i*Math.PI/2;rod(g,[0,0,0],[Math.cos(a)*r,Math.sin(a)*r,0],.012,paint)}
+  cyl(g,.035,.07,steel,0,0,0,'z');rod(g,[r,0,0],[r,0,z<0?-.12:.12],.018,leather);
+  if(ax==='x')g.rot[1]=Math.PI/2;return g;
+}
+
+// ==== TALAJ ÉS FŰCSOMÓK (flak37.html hangulat) ====
+const gPlane=add(null,planeGeo(120,120,14),Mat('#ffffff',0,1,groundTex,{rough:1}),0,0,0);
+gPlane.rot[0]=-Math.PI/2;gPlane.shadow=false;
+{
+  const gCols=['#6f8f36','#85a043','#57762c','#9a9c4c'];
+  const batches=gCols.map(()=>({p:[],n:[],u:[]}));
+  const addBlade=(b,x,z,h,w,ang,tilt)=>{
+    const ca=Math.cos(ang),sa=Math.sin(ang),tx=ca*tilt,tz=sa*tilt;
+    for(let k=0;k<3;k++){
+      const a0=k*2.094+ang,a1=(k+1)*2.094+ang;
+      const p0=[x+Math.cos(a0)*w,0,z+Math.sin(a0)*w],p1=[x+Math.cos(a1)*w,0,z+Math.sin(a1)*w],top=[x+tx,h,z+tz];
+      const n=V3.norm(V3.cross(V3.sub(p1,p0),V3.sub(top,p0)));
+      b.p.push(...p0,...p1,...top);b.n.push(...n,...n,...n);b.u.push(0,0,0,0,0,0);
+    }
+  };
+  for(let i=0;i<2600;i++){
+    const a=Math.random()*6.283,d=(i<1600?Math.random()*7.5:7+Math.random()*14),k=.7+Math.random()*.8;
+    addBlade(batches[i%4],Math.cos(a)*d,Math.sin(a)*d,.15*k,.017*k,a*3,(Math.random()-.5)*.06);
+  }
+  for(let i=0;i<4;i++){
+    const b=batches[i],m=add(null,uploadGeo(b.p,b.n,b.u),Mat(gCols[i],0,1,null,{twoSide:1}));m.shadow=false;
+  }
+}
+
+// ==== 8,8 cm FLAK 41 (Alacsony forgózsámoly + L/74 hosszú cső + döntött pajzs) ====
+const base=node(null);
+function jack(x,z){
+  cyl(base,.045,.46,steel,x,.23,z);cyl(base,.10,.20,paint,x,.31,z);
+  cyl(base,.24,.05,dark,x,.03,z);cyl(base,.14,.06,paint,x,.075,z);
+  rod(base,[x-.22,.43,z],[x+.22,.43,z],.018,dark);bolts(base,6,.19,x,.06,z);
+}
+// Alacsony, széles keresztalakú alépítmény (Kreuzlafette)
+box(base,5.3,.20,.58,paint,0,.22,0);box(base,4.6,.045,.32,paint,0,.34,0);
+for(const s of[-1,1]){
+  // Oldalsó kihajtható támasztógerendák
+  box(base,.32,.18,2.15,paint,0,.22,s*1.22);
+  box(base,.38,.032,1.65,paint,0,.325,s*1.22);
+  cyl(base,.085,.46,dark,0,.23,s*.46,'x');
+  jack(0,s*2.32);jack(s*2.78,0);
+  // Rögzítőtüskék + szerszámládák
+  box(base,.68,.16,.18,paint,s*1.65,.29,.39);
+  for(let i=0;i<3;i++)rod(base,[s*1.22,.39,-.09+i*.09],[s*2.05,.39,-.09+i*.09],.025,dark);
+}
+// Lapos forgózsámoly (Turntable — ez teszi a Flak 41-et sokkal alacsonyabbá a Flak 37-nél!)
+cyl(base,.96,.18,paint,0,.40,0,'y',.92,48);
+cyl(base,.86,.06,steel,0,.51,0,'y',.86,44);
+bolts(base,24,.90,0,.46,0);
+
+// Forgó felső zsámoly (Turntable platform)
+const trav=node(null);
+const TY=1.40, EX=-0.38; // Hátratolt csőcsapágy -> elfér a 90°-os emelés!
+cyl(trav,.90,.09,paint,0,.57,0,'y',.90,48);bolts(trav,20,.82,0,.62,0);
+// Két alacsony, masszív hátrahúzott lövegpofa (Side cheeks)
+for(const s of[-1,1]){
+  add(trav,hexaGeo([-.68,.61,s*.30-.045],[-.68,.61,s*.30+.045],[.76,.61,s*.30+.045],[.76,.61,s*.30-.045],[-.56,TY+.16,s*.30-.04],[-.56,TY+.16,s*.30+.04],[-.14,TY+.16,s*.30+.04],[-.14,TY+.16,s*.30-.04]),paint);
+  cyl(trav,.16,.075,paint,EX,TY,s*.37,'z');cyl(trav,.075,.11,steel,EX,TY,s*.38,'z');bolts(trav,8,.125,EX,TY,s*.41,'z');
+}
+// Alacsony kezelőülések, kézikerekek, lábtartók
+for(const s of[-1,1]){
+  rod(trav,[-.20,.65,s*.44],[-.45,.86,s*.78],.036,paint);
+  cyl(trav,.16,.045,leather,-.45,.89,s*.78);
+  box(trav,.045,.24,.28,leather,-.62,1.06,s*.78).rot[2]=.16;
+  rod(trav,[-.45,.86,s*.78],[-.62,1.03,s*.78],.02,dark);
+  box(trav,.26,.028,.30,dark,.08,.62,s*.79);
+  wheel(trav,-.10,1.16,s*.64,.18,'x');rod(trav,[EX,1.18,s*.35],[-.10,1.16,s*.64],.028,dark);
+}
+wheel(trav,.24,1.02,.58,.16,'z');rod(trav,[.24,1.02,.34],[.24,1.02,.58],.03,dark);
+
+// Flak 41 követőmutatós órák (Folgezeiger) + egyszerűsített gyújtóállító
+function dial(x,y,z){
+  cyl(trav,.12,.08,paint,x,y,z,'z');cyl(trav,.096,.012,white,x,y,z+Math.sign(z)*.045,'z');
+  add(trav,torusGeo(.10,.014,24,6),dark,x,y,z+Math.sign(z)*.052);
+  rod(trav,[x,y,z*1.11],[x+.05,y+.05,z*1.11],.007,dark);rod(trav,[x,y,z*1.12],[x-.02,y+.08,z*1.12],.006,brass);
+  rod(trav,[x,y,z],[x,y,z*.62],.022,dark);
+}
+dial(.42,1.22,.54);dial(.46,.98,.56);dial(.42,1.22,-.54);
+box(trav,.32,.22,.24,paint,-.02,.84,-.74);
+for(const dx of[-.09,.07]){cyl(trav,.06,.22,dark,dx,1.04,-.74);add(trav,torusGeo(.06,.012,20,6),brass,dx,1.15,-.74).rot[0]=Math.PI/2}
+
+// Jellegzetes alacsony, széles, hátradöntött Flak 41 páncélpajzs (rejtőgombbal!)
+const shield=node(trav);
+for(const s of[-1,1]){
+  // Fő erősen hátradöntött homlokpajzs-szárnyak
+  const wing=box(shield,.032,1.22,.82,paint,.86,1.34,s*.68);wing.rot[2]=.42;
+  // Alsó előre/lefelé hajtható kötény
+  const apron=box(shield,.028,.44,.82,paint,1.10,.68,s*.68);apron.rot[2]=-.22;
+  // Oldalsó behajló szárnyak
+  const sw=box(shield,.48,1.12,.028,paint,.64,1.32,s*1.20);sw.rot[1]=s*.62;sw.rot[2]=.36;
+  // Csavarsor és tartórúd
+  for(let y=.90;y<1.85;y+=.22)cyl(shield,.016,.02,dark,.95-.36*(y-.9),y,s*.96,'x',.016,6);
+  rod(shield,[.72,1.18,s*.82],[.18,.86,s*.35],.022,dark);
+}
+// Felső összekötő szemöldök a cső fölött (hátra csukható Flak 41 elem)
+box(shield,.032,.24,.56,paint,.56,1.94,0).rot[2]=.65;
+
+// ==== Emelhető lövegtömeg & 8,8 cm Flak 41 L/74 ultra-hosszú cső ====
+const elev=node(trav);elev.pos=[EX,TY,0];
+cyl(elev,.075,.78,steel,0,0,0,'z');
+for(const s of[-1,1]){box(elev,2.15,.22,.05,paint,.52,0,s*.21);bolts(elev,6,.085,0,0,s*.24,'z')}
+box(elev,2.15,.055,.40,paint,.52,-.13,0);
+// Két hidraulikus hátrasiklás-fékező alul-oldalt + nagy előretoló henger felül!
+for(const s of[-1,1]){cyl(elev,.082,2.05,paint,.64,-.22,s*.14,'x');cyl(elev,.096,.09,dark,1.67,-.22,s*.14,'x')}
+cyl(elev,.118,1.95,paint,.62,.27,0,'x');cyl(elev,.132,.11,paint,1.60,.27,0,'x');cyl(elev,.062,.08,steel,1.69,.27,0,'x');
+for(const x of[-.10,.62,1.34])box(elev,.09,.28,.34,paint,x,.13,0);
+
+// Fogazott emelőív
+add(elev,torusGeo(.64,.032,32,6,1.95),dark,0,0,-.275).rot[2]=Math.PI+.08;
+for(let a=Math.PI+.12;a<Math.PI+1.98;a+=.07)box(elev,.042,.02,.045,steel,Math.cos(a)*.675,Math.sin(a)*.675,-.275).rot[2]=a;
+// Irányzék távcső
+rod(elev,[.08,.10,.26],[.08,.42,.38],.024,dark);cyl(elev,.045,.46,dark,.14,.44,.38,'x');cyl(elev,.056,.06,brass,-.10,.44,.38,'x');
+
+// Hátrasikló ultra-hosszú 8,8 cm Flak 41 L/74 cső (~6,45 m!)
+const bar=node(elev);
+const prof=[
+  [0,-.52],[.175,-.52],[.175,-.12],[.158,-.06],[.156,1.22],[.136,1.28],[.130,2.55],
+  [.142,2.57],[.142,2.67],[.110,2.70],[.092,4.15],[.099,4.17],[.099,4.24],[.086,4.26],
+  [.074,5.76],[.096,5.79],[.096,5.94],[.045,5.94],[.045,5.42],[0,5.42]
+];
+add(bar,latheGeo(prof,40),paint).rot[2]=-Math.PI/2;
+// 11 fehér győzelmi gyűrű a hosszú csövön
+for(let i=0;i<11;i++){const x=5.25-i*.09;add(bar,torusGeo(.082,.006,24,6),white,x,0,0).rotation=0;bar.ch[bar.ch.length-1].rot[1]=Math.PI/2}
+// Vízszintes ékzár & töltőtálca (görgős lőszertöltő!)
+box(bar,.40,.38,.38,dark,-.66,0,0);box(bar,.16,.24,.45,steel,-.70,0,.02);
+cyl(bar,.095,.015,brass,-.87,0,0,'x');cyl(bar,.06,.02,dark,-.875,0,0,'x');
+rod(bar,[-.70,0,.25],[-.56,.20,.29],.022,steel);cyl(bar,.035,.08,leather,-.56,.20,.30,'z');
+box(elev,.72,.025,.20,steel,-1.28,-.12,0);
+for(const s of[-1,1]){box(elev,.72,.068,.02,paint,-1.28,-.09,s*.105);rod(elev,[-.45,.16,s*.10],[-1.52,.16,s*.18],.018,dark)}
+
+// Teleszkópos rugós csőkiegyenlítők (Equilibrators — dinamikusan követik a csövet!)
+const eq=[-1,1].map(s=>{
+  const a=node(trav),b=node(trav);
+  cyl(a,.074,.86,paint,0,.43,0);cyl(a,.086,.07,dark,0,.86,0);
+  cyl(b,.044,.88,steel,0,.44,0);
+  for(const g of[a,b])cyl(g,.06,.10,dark,0,0,0,'z');
+  return{a,b,z:s*.28};
+});
+function linkEq(){
+  const r=elev.rot[2];
+  for(const q of eq){
+    const pa=[.68,.72,q.z];
+    const pb=[EX+.55*Math.cos(r)-.20*Math.sin(r),TY+.55*Math.sin(r)+.20*Math.cos(r),q.z];
+    const d=V3.norm(V3.sub(pb,pa));
+    orientUp(q.a,pa,d);orientUp(q.b,pb,V3.scale(d,-1));
+  }
+}
+linkEq();
+
+// ---- Extra hosszú 88×855 mm R lőszerek és kivetett hüvelyek ----
+const caseMat=Mat('#b08a42',.8,.35,wear,{twoSide:1});
+const caseGeo=latheGeo([[0,0],[.072,0],[.072,.035],[.062,.06],[.056,.85],[.048,.85],[.050,.09],[0,.09]],20);
+const shellGeo=latheGeo([[0,0],[.070,0],[.070,.035],[.060,.06],[.058,.74],[.045,.82],[.045,.86],[0,.86]],18);
+const tipGeo=latheGeo([[.044,0],[.045,.12],[.032,.24],[.012,.33],[0,.34]],16);
+for(let i=0;i<9;i++){
+  const x=-2.45+(i%5)*.18+(i>4?.09:0),y=i>4?.34:.20,z=-1.85;
+  const g=node(null);g.pos=[x,y,z-.55];g.rot[0]=Math.PI/2;
+  add(g,shellGeo,brass);add(g,tipGeo,i%3?dark:paint,0,.86,0);
+}
+for(const z of[-2.25,-1.70])box(null,1.08,.12,.09,leather,-2.08,.07,z);
+
+const cases=[];
+function eject(){
+  const o=add(null,caseGeo,caseMat);
+  const wp=M4.mulVec4(bar.world,[-1.15,0,0,1]);
+  wp[1]=Math.max(.22,wp[1]);o.pos=wp;
+  const cy=Math.cos(trav.rot[1]),sy=Math.sin(trav.rot[1]);
+  const bx=-cy,bz=sy,sx=-bz,sz=bx,rv=(Math.random()-.5)*.8;
+  cases.push({o,t:0,rest:false,rx:0,ry:trav.rot[1],rz:-Math.PI/2,v:[bx*(2.5+Math.random()*.5)+sx*rv,.75,bz*(2.5+Math.random()*.5)+sz*rv]});
+  if(cases.length>20){const old=cases.shift().o;opaqueList.splice(opaqueList.indexOf(old),1);sceneNodes.splice(sceneNodes.indexOf(old),1)}
+}
+function fall(dt){
+  for(let i=cases.length;i--;){
+    const c=cases[i];c.t+=dt;
+    if(c.t>30){opaqueList.splice(opaqueList.indexOf(c.o),1);sceneNodes.splice(sceneNodes.indexOf(c.o),1);cases.splice(i,1);continue}
+    if(c.rest)continue;
+    c.v[1]-=9.81*dt;c.o.pos[0]+=c.v[0]*dt;c.o.pos[1]+=c.v[1]*dt;c.o.pos[2]+=c.v[2]*dt;c.rz+=dt*5;
+    c.o.rot=[c.rx,c.ry,c.rz];
+    if(c.o.pos[1]<.075&&c.v[1]<0){
+      c.o.pos[1]=.075;
+      if(c.v[1]<-1.5)for(let k=0;k<5;k++)puff(c.o.pos,[(Math.random()-.5)*1.2,.25,(Math.random()-.5)*1.2],'#9b8a68',.6,1.2,1.5,.35);
+      c.v[1]*=-.3;c.v[0]*=.55;c.v[2]*=.55;
+      if(c.v[1]<.4){c.rest=true;c.o.rot=[0,Math.random()*6.28,Math.PI/2]}
+    }
+  }
+}
+
+// ---- Torkolattűz, füst, talajpor ----
+const flash=node(bar);flash.pos=[5.98,0,0];flash.vis=false;
+const flMat=Mat('#ffc55a',0,1,null,{unlit:1,alpha:.92,additive:1,fog:0});
+const fMainG=cylGeo(.34,0,1.8,12,true),fCoreG=sphereGeo(.24,14,10);
+const fm=add(flash,fMainG,flMat,.85,0,0,addList);fm.rot[2]=-Math.PI/2;fm.shadow=false;
+const fc=add(flash,fCoreG,flMat,.05,0,0,addList);fc.shadow=false;
+
+const puffs=[],puffG=icoGeo(.16);
+function puff(p,v,col,size,life,grow,op){
+  const m=Mat(col,0,1,null,{alpha:op});
+  const o=add(null,puffG,m,p[0],p[1],p[2],puffList);o.shadow=false;o.scale=[size,size,size];
+  puffs.push({o,v,size,life,grow,op,age:0});
+}
+
+const $=id=>document.getElementById(id);let shot=9,flPos=[0,0,0],flInt=0;
+$('f').onclick=()=>{
+  if(shot<1.5)return;shot=0;
+  const p=M4.mulVec4(bar.world,[6.15,0,0,1]);
+  const d=V3.norm(M4.mulVec4(bar.world,[1,0,0,0]));
+  for(let i=0;i<36;i++){
+    const sp=Math.random()*7.5,rv=[Math.random()-.5,Math.random()-.5,Math.random()-.5];
+    puff(p,V3.add(V3.scale(d,sp),V3.scale(rv,1.8)),'#bbb3a4',1,2.8,2.5,.45);
+  }
+  const low=Math.max(.3,1-d[1]);
+  for(let i=0;i<110;i++){
+    const a=Math.random()*6.283,r=.9+Math.random()*2.2,front=i<45;
+    const o=front?[d[0]*4.0+Math.cos(a)*r*.6,.12,d[2]*4.0+Math.sin(a)*r*.6]:[Math.cos(a)*r,.12,Math.sin(a)*r];
+    const sp=(1.6+Math.random()*4.2)*low;
+    puff(o,[Math.cos(a)*sp,.3+Math.random()*1.1*low,Math.sin(a)*sp],i%2?'#a8946c':'#8c7a57',.8+Math.random(),2.5+Math.random()*2,1.6,.4);
+  }
+};
+$('s').onclick=()=>{shield.vis=!shield.vis;$('s').textContent=shield.vis?'Pajzs elrejtése':'Pajzs megjelenítése'};
+$('c').onchange=e=>{paint.color=hex2rgb(e.target.value)};
+
+// ---- Kamera ----
+let th=.82,ph=1.22,dist=innerWidth<innerHeight?11.5:12.5,last=-1e9;
+const pts=new Map(),touch=()=>last=performance.now();
+const zoom=k=>{dist=Math.min(26,Math.max(3.5,dist*k));touch()};
+cv.onpointerdown=e=>{cv.setPointerCapture(e.pointerId);pts.set(e.pointerId,[e.clientX,e.clientY]);touch()};
+cv.onpointermove=e=>{
+  const o=pts.get(e.pointerId);if(!o)return;const n=[e.clientX,e.clientY];
+  if(pts.size===1){th+=(n[0]-o[0])*.007;ph=Math.min(1.52,Math.max(.15,ph-(n[1]-o[1])*.007))}
+  else{const q=[...pts].find(a=>a[0]!=e.pointerId)[1],h=a=>Math.hypot(a[0]-q[0],a[1]-q[1]);zoom(h(o)/(h(n)||1))}
+  pts.set(e.pointerId,n);touch();
+};
+cv.onpointerup=cv.onpointercancel=e=>{pts.delete(e.pointerId);touch()};
+cv.addEventListener('wheel',e=>{e.preventDefault();zoom(Math.exp(e.deltaY*.001))},{passive:false});
+
+function resize(){
+  const dpr=Math.min(devicePixelRatio,2);
+  cv.width=Math.floor(innerWidth*dpr);cv.height=Math.floor(innerHeight*dpr);
+}
+addEventListener('resize',resize);resize();
+
+const tmpN=new Float32Array(9);
+function updateGraph(n,pw,pv=true){
+  n.wVis=pv&&n.vis;
+  if(n.matOv)n.mat.set(n.matOv);else M4.compose(n.mat,n.pos,n.rot,n.scale);
+  if(pw)M4.mul(n.world,pw,n.mat);else n.world.set(n.mat);
+  for(const c of n.ch)updateGraph(c,n.world,n.wVis);
+}
+function bindBuf(loc,buf){if(loc<0)return;gl.bindBuffer(gl.ARRAY_BUFFER,buf.b);gl.enableVertexAttribArray(loc);gl.vertexAttribPointer(loc,buf.sz,gl.FLOAT,false,0,0)}
+function drawShadowPass(lVP){
+  gl.bindFramebuffer(gl.FRAMEBUFFER,shFB);gl.viewport(0,0,SH_SIZE,SH_SIZE);
+  gl.clearColor(1,1,1,1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+  gl.useProgram(shProg);gl.uniformMatrix4fv(shU.uLightVP,false,lVP);
+  gl.enable(gl.CULL_FACE);gl.cullFace(gl.BACK);gl.enable(gl.DEPTH_TEST);gl.depthMask(true);
+  for(const n of opaqueList){
+    if(!n.wVis||!n.shadow||!n.geo)continue;
+    gl.uniformMatrix4fv(shU.uModel,false,n.world);
+    bindBuf(shA,n.geo.p);gl.drawArrays(gl.TRIANGLES,0,n.geo.count);
+  }
+  gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+}
+function drawNode(n){
+  if(!n.wVis||!n.geo)return;
+  const m=n.material;
+  gl.uniformMatrix4fv(mU.uModel,false,n.world);
+  M4.norm3(tmpN,n.world);gl.uniformMatrix3fv(mU.uNormMat,false,tmpN);
+  gl.uniform3fv(mU.uColor,m.color);
+  gl.uniform1f(mU.uMetal,m.metal);gl.uniform1f(mU.uRough,m.rough);
+  gl.uniform1f(mU.uAlpha,m.alpha);gl.uniform1f(mU.uUnlit,m.unlit);
+  gl.uniform1f(mU.uFogOn,m.fog);gl.uniform1f(mU.uAdditive,m.additive);
+  gl.uniform1f(mU.uTwoSide,m.twoSide);gl.uniform2fv(mU.uUvOff,m.uvOff);
+  if(m.twoSide)gl.disable(gl.CULL_FACE);else{gl.enable(gl.CULL_FACE);gl.cullFace(gl.BACK)}
+  if(m.tex){gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,m.tex);gl.uniform1i(mU.uTex,0);gl.uniform1f(mU.uHasTex,1)}
+  else gl.uniform1f(mU.uHasTex,0);
+  bindBuf(mA.p,n.geo.p);bindBuf(mA.n,n.geo.n);bindBuf(mA.u,n.geo.u);
+  gl.drawArrays(gl.TRIANGLES,0,n.geo.count);
+}
+
+const lVP=M4.mul(new Float32Array(16),M4.ortho(-8,8,-8,8,1,28),M4.lookAt([6,10,5],[0,1,0],[0,1,0]));
+const fogCol=hex2rgb('#a9c6da');
+let prev=performance.now();
+elev.rot[2]=15*Math.PI/180;
+
+function frame(now){
+  const dt=Math.min(.05,Math.max(0,(now-prev)/1000));prev=now;
+  const was=shot;shot+=dt;
+  if(was<.32&&shot>=.32)eject();
+  fall(dt);
+
+  const ev=+$('e').value,tv=+$('t').value,k=Math.min(1,dt*5);
+  $('el').textContent=`Emelés ${ev}°`;$('tl').textContent=`Oldalirány ${tv}°`;
+  elev.rot[2]+=(ev*Math.PI/180-elev.rot[2])*k;
+  trav.rot[1]+=(-tv*Math.PI/180-trav.rot[1])*k;
+  linkEq();
+
+  // Nagy sebességű hátrasiklás (90°-on rövidítve, hogy a závárzat ne ütközzön a talajba!)
+  const A=.95-.45*Math.max(0,Math.sin(elev.rot[2]));
+  bar.pos[0]=shot<.08?-A*shot/.08:shot<1.45?-A*(1-(shot-.08)/1.37)**2:0;
+  flash.vis=shot<.09;
+  if(flash.vis){const s=.9+Math.random()*.3;flash.scale=[s,s,s]}
+  flInt=flash.vis?6.5*(1-shot/.09):0;
+
+  for(let i=puffs.length;i--;){
+    const p=puffs[i];p.age+=dt;
+    p.o.pos[0]+=p.v[0]*dt;p.o.pos[1]+=p.v[1]*dt;p.o.pos[2]+=p.v[2]*dt;
+    const dmp=Math.exp(-2.2*dt);p.v[0]*=dmp;p.v[1]=p.v[1]*dmp+dt*.12;p.v[2]*=dmp;
+    const sc=p.size+p.age*p.grow;p.o.scale=[sc,sc,sc];
+    p.o.material.alpha=Math.max(0,p.op*(1-p.age/p.life));
+    if(p.age>p.life){puffList.splice(puffList.indexOf(p.o),1);puffs.splice(i,1)}
+  }
+
+  if(!pts.size&&now-last>2000)th+=dt*.18;
+  const asp=cv.width/cv.height,fov=asp<1?2*Math.atan(.48/asp)*180/Math.PI:40,ly=asp<1?1.0:1.2;
+  const q=Math.max(0,1-shot/.45)*.09;
+  const eye=[.6+dist*Math.sin(ph)*Math.cos(th)+(Math.random()-.5)*q,ly+dist*Math.cos(ph)+(Math.random()-.5)*q,dist*Math.sin(ph)*Math.sin(th)];
+  const VP=M4.mul(new Float32Array(16),M4.persp(fov,asp,.1,200),M4.lookAt(eye,[.6,ly,0],[0,1,0]));
+
+  for(const n of sceneNodes)updateGraph(n,null,true);
+  for(const n of puffList)updateGraph(n,null,true);
+  flPos=flash.wVis?M4.mulVec4(flash.world,[0,0,0,1]):[0,0,0];
+
+  drawShadowPass(lVP);
+
+  gl.viewport(0,0,cv.width,cv.height);
+  gl.clearColor(.663,.776,.855,1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+  gl.useProgram(mainProg);
+  gl.uniformMatrix4fv(mU.uVP,false,VP);gl.uniformMatrix4fv(mU.uLightVP,false,lVP);
+  gl.uniform3fv(mU.uEye,eye);gl.uniform3fv(mU.uFlashPos,flPos);gl.uniform1f(mU.uFlashInt,flInt);
+  gl.uniform3fv(mU.uFogCol,fogCol);
+  gl.activeTexture(gl.TEXTURE2);gl.bindTexture(gl.TEXTURE_2D,shTex);gl.uniform1i(mU.uShadow,2);
+
+  gl.disable(gl.BLEND);gl.depthMask(false);
+  drawNode(gPlane);
+  gl.depthMask(true);gl.enable(gl.DEPTH_TEST);
+  for(const n of opaqueList)drawNode(n);
+
+  gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
+  gl.depthMask(false);
+  for(const n of puffList)drawNode(n);
+  gl.blendFunc(gl.SRC_ALPHA,gl.ONE);
+  for(const n of addList)drawNode(n);
+  gl.depthMask(true);gl.disable(gl.BLEND);
+
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+})();
+</script></body></html>
