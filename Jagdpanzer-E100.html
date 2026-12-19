@@ -1,0 +1,862 @@
+<!DOCTYPE html>
+<html lang="hu"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Jagdpanzer E 100</title>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#9fb4c2;font:13px Bahnschrift,"DIN Alternate",system-ui,sans-serif}
+canvas{display:block;width:100%;height:100%;touch-action:none}
+#p{position:fixed;left:10px;right:10px;bottom:calc(10px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)));max-width:360px;background:#211f1ae8;color:#e8e0c8;padding:10px 12px;border:1px solid #77683f}
+h1{font-size:17px;margin:0 0 6px}
+.sub{margin:-2px 0 4px;opacity:.88;line-height:1.45}
+.sub2{margin:0 0 7px;opacity:.68;font-size:12px;line-height:1.45}
+.row{display:flex;gap:6px;margin-bottom:4px}
+label{display:flex;gap:8px;align-items:center;margin:4px 0;min-height:36px}
+label span{width:150px}
+input{flex:1;accent-color:#c7a94f;min-height:36px}
+select{flex:1;min-width:0;font:inherit;background:#3d382a;color:inherit;border:1px solid #77683f;padding:8px 10px;margin:2px 0 4px;width:100%;cursor:pointer;min-height:40px}
+#f{display:block;width:100%;margin-top:14px;padding:14px;font:inherit;font-size:17px;color:inherit;background:#8a3b25;border:1px solid #77683f;touch-action:manipulation;cursor:pointer;min-height:52px}
+.hint{margin-top:8px;font-size:12px;opacity:.65;display:flex;justify-content:space-between;gap:8px}
+.hint a{color:#d8c690;padding:6px 0;white-space:nowrap}
+@media (max-width:600px){
+#p{padding:8px 10px}
+h1{font-size:15px;margin-bottom:2px}
+.sub{font-size:12px}
+.sub2,.hint{display:none}
+select{min-height:36px;padding:5px 8px}
+label{min-height:32px;margin:1px 0}
+input{min-height:32px}
+#f{margin-top:6px;padding:10px;min-height:46px}
+}
+</style></head><body>
+<div id="p"><h1>Jagdpanzer E 100</h1>
+<div class="sub">X. szintű német páncélvadász - 17 cm Pak (170 mm) - 1 050 sebzés - 299 mm átütés - 2 200 HP</div>
+<div class="sub2">Testpáncél 200/120/150 mm - kazamata elöl 250 mm - végsebesség 30 km/h - újratöltés 25,7 mp - lőszer 24 db</div>
+<div class="row">
+  <select id="c" aria-label="Festés">
+    <option value="#77683f">Dunkelgelb</option>
+    <option value="camo">Háromszínű álcázás</option>
+    <option value="#4a4d4f" selected>Panzergrau</option>
+    <option value="#7a3b2a">Vörös oxid alapozó</option>
+    <option value="#c9ccc4">Téli fehér</option>
+  </select>
+  <select id="z" aria-label="Felület">
+    <option value="0" selected>Sima felület</option>
+    <option value="1">Zimmerit</option>
+  </select>
+</div>
+<label><span id="tl">Löveg oldalirány 0°</span><input id="t" type="range" min="-8" max="8" value="0"></label>
+<label><span id="el">Ágyú emelés 2°</span><input id="e" type="range" min="-6" max="17" value="2"></label>
+<label><span id="sl">Sebesség 0 km/h</span><input id="v" type="range" min="0" max="30" value="0"></label>
+<button id="f">Tűz!</button>
+<div class="hint"><span>Húzd a forgatáshoz, görgő vagy csippentés a zoomhoz.</span><a href="https://tanks.gg/tank/jgpz-e-100" target="_blank" rel="noopener">WoT adatok</a></div>
+</div>
+<canvas id="cv"></canvas>
+
+<script>
+(()=>{
+'use strict';
+const cv=document.getElementById('cv');
+const gl=cv.getContext('webgl',{antialias:true,alpha:false});
+const extDeriv=gl.getExtension('OES_standard_derivatives');
+const extAniso=gl.getExtension('EXT_texture_filter_anisotropic');
+
+// ---- Vektor & Mátrix segédek ----
+const V3={
+  sub:(a,b)=>[a[0]-b[0],a[1]-b[1],a[2]-b[2]],
+  add:(a,b)=>[a[0]+b[0],a[1]+b[1],a[2]+b[2]],
+  scale:(a,s)=>[a[0]*s,a[1]*s,a[2]*s],
+  dot:(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2],
+  cross:(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]],
+  norm:a=>{const l=Math.hypot(a[0],a[1],a[2])||1;return[a[0]/l,a[1]/l,a[2]/l]}
+};
+const M4={
+  id:(o=new Float32Array(16))=>{o.set([1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1]);return o},
+  mul:(o,a,b)=>{
+    for(let c=0;c<4;c++)for(let r=0;r<4;r++)
+      o[c*4+r]=a[r]*b[c*4]+a[4+r]*b[c*4+1]+a[8+r]*b[c*4+2]+a[12+r]*b[c*4+3];
+    return o;
+  },
+  persp:(fov,asp,n,f)=>{
+    const s=1/Math.tan(fov*Math.PI/360),nf=1/(n-f);
+    return new Float32Array([s/asp,0,0,0, 0,s,0,0, 0,0,(f+n)*nf,-1, 0,0,2*f*n*nf,0]);
+  },
+  ortho:(l,r,b,t,n,f)=>new Float32Array([2/(r-l),0,0,0, 0,2/(t-b),0,0, 0,0,-2/(f-n),0, -(r+l)/(r-l),-(t+b)/(t-b),-(f+n)/(f-n),1]),
+  lookAt:(eye,tgt,up)=>{
+    const z=V3.norm(V3.sub(eye,tgt)),x=V3.norm(V3.cross(up,z)),y=V3.cross(z,x);
+    return new Float32Array([x[0],y[0],z[0],0, x[1],y[1],z[1],0, x[2],y[2],z[2],0,
+      -V3.dot(x,eye),-V3.dot(y,eye),-V3.dot(z,eye),1]);
+  },
+  compose:(o,p,r,s)=>{
+    const cx=Math.cos(r[0]),sx=Math.sin(r[0]),cy=Math.cos(r[1]),sy=Math.sin(r[1]),cz=Math.cos(r[2]),sz=Math.sin(r[2]);
+    const m00=cy*cz, m01=cx*sz+sx*sy*cz, m02=sx*sz-cx*sy*cz;
+    const m10=-cy*sz, m11=cx*cz-sx*sy*sz, m12=sx*cz+cx*sy*sz;
+    const m20=sy, m21=-sx*cy, m22=cx*cy;
+    o[0]=m00*s[0];o[1]=m01*s[0];o[2]=m02*s[0];o[3]=0;
+    o[4]=m10*s[1];o[5]=m11*s[1];o[6]=m12*s[1];o[7]=0;
+    o[8]=m20*s[2];o[9]=m21*s[2];o[10]=m22*s[2];o[11]=0;
+    o[12]=p[0];o[13]=p[1];o[14]=p[2];o[15]=1;
+    return o;
+  },
+  norm3:(o,m)=>{
+    const a00=m[0],a01=m[4],a02=m[8],a10=m[1],a11=m[5],a12=m[9],a20=m[2],a21=m[6],a22=m[10];
+    const c00=a11*a22-a12*a21,c01=-(a10*a22-a12*a20),c02=a10*a21-a11*a20;
+    const c10=-(a01*a22-a02*a21),c11=a00*a22-a02*a20,c12=-(a00*a21-a01*a20);
+    const c20=a01*a12-a02*a11,c21=-(a00*a12-a02*a10),c22=a00*a11-a01*a10;
+    const d=1/((a00*c00+a01*c01+a02*c02)||1);
+    o[0]=c00*d;o[1]=c10*d;o[2]=c20*d;
+    o[3]=c01*d;o[4]=c11*d;o[5]=c21*d;
+    o[6]=c02*d;o[7]=c12*d;o[8]=c22*d;
+    return o;
+  },
+  mulVec4:(m,v)=>[
+    m[0]*v[0]+m[4]*v[1]+m[8]*v[2]+m[12]*v[3],
+    m[1]*v[0]+m[5]*v[1]+m[9]*v[2]+m[13]*v[3],
+    m[2]*v[0]+m[6]*v[1]+m[10]*v[2]+m[14]*v[3]
+  ]
+};
+
+// ---- WebGL Shaderek (Three.js r149 legacyMode + ACESFilmic + PBR + PCF 2048px árnyék) ----
+function compile(type,src){const s=gl.createShader(type);gl.shaderSource(s,src);gl.compileShader(s);return s}
+function link(vs,fs){const p=gl.createProgram();gl.attachShader(p,compile(gl.VERTEX_SHADER,vs));gl.attachShader(p,compile(gl.FRAGMENT_SHADER,fs));gl.linkProgram(p);return p}
+
+const shProg=link(
+  `attribute vec3 aPos;uniform mat4 uLightVP,uModel;
+   void main(){gl_Position=uLightVP*uModel*vec4(aPos,1.0);}`,
+  `precision highp float;
+   vec4 packDepth(float v){
+     vec3 f=vec3(16777216.0,65536.0,256.0);
+     vec4 r=vec4(fract(v*f),v);r.yzw-=r.xyz*(1.0/256.0);return r*(256.0/255.0);
+   }
+   void main(){gl_FragColor=packDepth(gl_FragCoord.z);}`
+);
+
+const mainProg=link(
+  `attribute vec3 aPos,aNorm;attribute vec2 aUv;
+   uniform mat4 uVP,uModel,uLightVP;uniform mat3 uNormMat;
+   varying vec3 vWPos,vNorm;varying vec2 vUv;varying vec4 vShPos;
+   void main(){
+     vec4 wp=uModel*vec4(aPos,1.0);
+     vWPos=wp.xyz;vNorm=normalize(uNormMat*aNorm);vUv=aUv;
+     vShPos=uLightVP*wp;
+     gl_Position=uVP*wp;
+   }`,
+  `${extDeriv?'#extension GL_OES_standard_derivatives : enable\n':''}
+   precision highp float;
+   varying vec3 vWPos,vNorm;varying vec2 vUv;varying vec4 vShPos;
+   uniform vec3 uColor,uEye,uFlashPos,uFogCol;
+   uniform float uMetal,uRough,uAlpha,uUnlit,uHasTex,uHasBump,uBumpScale,uFlashInt,uFogOn,uAdditive;
+   uniform vec2 uUvOff;
+   uniform sampler2D uTex,uBump,uShadow;
+
+   vec3 sRGBToLin(vec3 c){return mix(c*0.07739938,pow(c*0.9478673+0.0521327,vec3(2.4)),step(vec3(0.04045),c));}
+   vec3 linToSRGB(vec3 c){return mix(c*12.92,pow(c,vec3(0.41666))*1.055-0.055,step(vec3(0.0031308),c));}
+   vec3 RRTAndODTFit(vec3 v){vec3 a=v*(v+0.0245786)-0.000090537;vec3 b=v*(0.983729*v+0.4329510)+0.238081;return a/b;}
+   vec3 ACESFilmic(vec3 col){
+     mat3 inp=mat3(
+       vec3(0.59719, 0.07600, 0.02840),
+       vec3(0.35458, 0.90834, 0.13383),
+       vec3(0.04823, 0.01566, 0.83777)
+     );
+     mat3 outp=mat3(
+       vec3( 1.60475, -0.10208, -0.00327),
+       vec3(-0.53108,  1.10813, -0.07276),
+       vec3(-0.07367, -0.00605,  1.07602)
+     );
+     col=inp*(col/0.78);col=RRTAndODTFit(col);return clamp(outp*col,0.0,1.0);
+   }
+   float unpackDepth(vec4 v){return dot(v,(255.0/256.0)/vec4(16777216.0,65536.0,256.0,1.0));}
+   float getShadow(vec3 n){
+     vec3 p=vShPos.xyz/vShPos.w*0.5+0.5;
+     if(p.x<0.0||p.x>1.0||p.y<0.0||p.y>1.0||p.z>1.0)return 1.0;
+     float bias=max(0.0020*(1.0-dot(n,normalize(vec3(9.0,14.0,7.0)))),0.0007);
+     float sh=0.0,t=1.0/2048.0;
+     for(int x=-1;x<=1;x++)for(int y=-1;y<=1;y++){
+       float d=unpackDepth(texture2D(uShadow,p.xy+vec2(float(x),float(y))*t));
+       sh+=p.z-bias>d?0.0:1.0;
+     }
+     return sh/9.0;
+   }
+   ${extDeriv?`
+   vec3 perturb(vec3 wp,vec3 n,vec2 uv){
+     vec2 dx=dFdx(uv),dy=dFdy(uv);
+     float h=uBumpScale*texture2D(uBump,uv).r;
+     float bx=uBumpScale*texture2D(uBump,uv+dx).r-h;
+     float by=uBumpScale*texture2D(uBump,uv+dy).r-h;
+     vec3 sx=dFdx(wp),sy=dFdy(wp),r1=cross(sy,n),r2=cross(n,sx);
+     float det=dot(sx,r1);
+     if(abs(det)<1e-6)return n;
+     vec3 g=sign(det)*(bx*r1+by*r2);
+     return normalize(abs(det)*n-g);
+   }`:''}
+   vec3 evalGGX(vec3 N,vec3 V,vec3 L,vec3 F0,float rough){
+     vec3 H=normalize(L+V);
+     float ndl=max(dot(N,L),0.0),ndv=max(dot(N,V),0.001),ndh=max(dot(N,H),0.0),vdh=max(dot(V,H),0.0);
+     float a=max(rough*rough,0.003);float a2=a*a;
+     float d=ndh*ndh*(a2-1.0)+1.0;
+     float D=a2/(3.14159265*d*d);
+     float gv=ndl*sqrt(a2+(1.0-a2)*ndv*ndv),gl=ndv*sqrt(a2+(1.0-a2)*ndl*ndl);
+     float G=0.5/max(gv+gl,1e-5);
+     vec3 F=F0+(1.0-F0)*pow(1.0-vdh,5.0);
+     return F*(D*G);
+   }
+   void main(){
+     vec2 uv=vUv+uUvOff;
+     vec4 tex=uHasTex>0.5?texture2D(uTex,uv):vec4(1.0);
+     vec3 alb=uColor*(uHasTex>0.5?sRGBToLin(tex.rgb):vec3(1.0));
+     float alpha=uAlpha*tex.a;
+     if(alpha<0.02)discard;
+     vec3 col;
+     if(uUnlit>0.5){
+       col=alb;
+     }else{
+       vec3 N=normalize(vNorm);
+       ${extDeriv?'if(uHasBump>0.5)N=perturb(vWPos,N,uv*3.5);':''}
+       vec3 V=normalize(uEye-vWPos);
+       vec3 L1=normalize(vec3(9.0,14.0,7.0)),L2=normalize(vec3(-7.0,4.5,-8.0));
+       float sh=getShadow(N);
+       vec3 skyCol=vec3(0.863,0.910,0.941),gndCol=vec3(0.302,0.353,0.188);
+       vec3 hemiIrr=mix(gndCol,skyCol,N.y*0.5+0.5)*0.65*3.14159265;
+       vec3 diff=alb*(1.0-uMetal);
+       vec3 F0=mix(vec3(0.04),alb,uMetal);
+       float ndl1=max(dot(N,L1),0.0),ndl2=max(dot(N,L2),0.0);
+       vec3 c1=vec3(1.0,0.941,0.835)*1.5*3.14159265*sh;
+       vec3 c2=vec3(0.722,0.800,1.0)*0.5*3.14159265;
+       col=hemiIrr*(diff/3.14159265)
+          +ndl1*c1*(diff/3.14159265+evalGGX(N,V,L1,F0,uRough))
+          +ndl2*c2*(diff/3.14159265+evalGGX(N,V,L2,F0,uRough));
+       if(uFlashInt>0.01){
+         vec3 flv=uFlashPos-vWPos;float d=length(flv);
+         float att=max(0.0,1.0-d/14.0);att=att*att*uFlashInt;
+         col+=max(dot(N,normalize(flv)),0.0)*(diff/3.14159265)*vec3(1.0,0.647,0.251)*att*3.14159265;
+       }
+     }
+     if(uAdditive<0.5){
+       col=ACESFilmic(col);
+       col=linToSRGB(clamp(col,0.0,1.0));
+     }
+     if(uFogOn>0.5){
+       float fd=smoothstep(34.0,85.0,length(uEye-vWPos));
+       col=mix(col,uFogCol,fd);
+     }
+     gl_FragColor=vec4(clamp(col,0.0,1.0),alpha);
+   }`
+);
+
+function getLocs(p,names){const o={};for(const n of names)o[n]=gl.getUniformLocation(p,n);return o}
+const shU=getLocs(shProg,['uLightVP','uModel']),shA=gl.getAttribLocation(shProg,'aPos');
+const mU=getLocs(mainProg,['uVP','uModel','uNormMat','uLightVP','uEye','uColor','uTex','uHasTex','uUvOff','uBump','uHasBump','uBumpScale','uShadow','uMetal','uRough','uAlpha','uUnlit','uFlashPos','uFlashInt','uFogCol','uFogOn','uAdditive']);
+const mA={p:gl.getAttribLocation(mainProg,'aPos'),n:gl.getAttribLocation(mainProg,'aNorm'),u:gl.getAttribLocation(mainProg,'aUv')};
+
+const SH_SIZE=2048,shFB=gl.createFramebuffer(),shTex=gl.createTexture(),shRB=gl.createRenderbuffer();
+gl.bindTexture(gl.TEXTURE_2D,shTex);
+gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,SH_SIZE,SH_SIZE,0,gl.RGBA,gl.UNSIGNED_BYTE,null);
+gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);
+gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+gl.bindRenderbuffer(gl.RENDERBUFFER,shRB);gl.renderbufferStorage(gl.RENDERBUFFER,gl.DEPTH_COMPONENT16,SH_SIZE,SH_SIZE);
+gl.bindFramebuffer(gl.FRAMEBUFFER,shFB);
+gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,shTex,0);
+gl.framebufferRenderbuffer(gl.FRAMEBUFFER,gl.DEPTH_ATTACHMENT,gl.RENDERBUFFER,shRB);
+gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+
+function makeTex(cnv,rep=true,aniso=false){
+  const t=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,t);
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,true);
+  gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,cnv);
+  gl.generateMipmap(gl.TEXTURE_2D);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,rep?gl.REPEAT:gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,rep?gl.REPEAT:gl.CLAMP_TO_EDGE);
+  if(aniso&&extAniso)gl.texParameterf(gl.TEXTURE_2D,extAniso.TEXTURE_MAX_ANISOTROPY_EXT,8);
+  return t;
+}
+function hex2rgb(h){const n=parseInt(h.slice(1),16);return[((n>>16)&255)/255,((n>>8)&255)/255,(n&255)/255]}
+
+function noiseTex(base,n,sp){const c=document.createElement('canvas');c.width=c.height=512;const g=c.getContext('2d');
+  g.fillStyle=base;g.fillRect(0,0,512,512);
+  for(let i=0;i<n;i++){const v=Math.random()<.5?0:255;g.fillStyle=`rgba(${v},${v},${v},${Math.random()*sp})`;
+    g.beginPath();g.arc(Math.random()*512,Math.random()*512,Math.random()**3*14+.6,0,7);g.fill()}
+  return makeTex(c);
+}
+function camoTex(){const c=document.createElement('canvas');c.width=c.height=512;const g=c.getContext('2d');
+  g.fillStyle='#77683f';g.fillRect(0,0,512,512);
+  for(const[col,n]of[['#4a5a34',30],['#6e4a30',24]]){g.fillStyle=col;for(let i=0;i<n;i++){g.beginPath();g.ellipse(Math.random()*512,Math.random()*512,20+Math.random()*60,10+Math.random()*30,Math.random()*3,0,7);g.fill()}}
+  for(let i=0;i<3000;i++){g.fillStyle=`rgba(${Math.random()<.5?0:255},${Math.random()<.5?0:255},0,.05)`;g.fillRect(Math.random()*512,Math.random()*512,3,3)}
+  return makeTex(c);
+}
+function lawnTex(){const c=document.createElement('canvas');c.width=c.height=1024;const g=c.getContext('2d');
+  g.fillStyle='#55702d';g.fillRect(0,0,1024,1024);
+  for(let i=0;i<40;i++){g.fillStyle=`rgba(${i%2?'60,85,30':'120,105,55'},.13)`;g.beginPath();g.arc(Math.random()*1024,Math.random()*1024,40+Math.random()*110,0,7);g.fill()}
+  for(let i=0;i<70000;i++){const x=Math.random()*1024,y=Math.random()*1024;g.strokeStyle=`hsl(${70+Math.random()*35},45%,${18+Math.random()*30}%)`;
+    g.lineWidth=1.3;g.beginPath();g.moveTo(x,y);g.lineTo(x+(Math.random()-.5)*5,y-3-Math.random()*10);g.stroke()}
+  return makeTex(c,true,true);
+}
+function zimTex(){const c=document.createElement('canvas');c.width=c.height=256;const g=c.getContext('2d');
+  g.fillStyle='#808080';g.fillRect(0,0,256,256);
+  for(let i=0;i<6000;i++){const v=Math.random()*255|0;g.fillStyle=`rgba(${v},${v},${v},.5)`;g.fillRect(Math.random()*256,Math.random()*256,1+Math.random()*3,1+Math.random()*3)}
+  for(let i=0;i<70;i++){const v=Math.random()<.5?60:200;g.fillStyle=`rgba(${v},${v},${v},.15)`;g.beginPath();g.arc(Math.random()*256,Math.random()*256,4+Math.random()*18,0,7);g.fill()}
+  return makeTex(c);
+}
+function skyTex(){const c=document.createElement('canvas');c.width=4;c.height=256;const g=c.getContext('2d'),gr=g.createLinearGradient(0,0,0,256);
+  gr.addColorStop(0,'#4f86bd');gr.addColorStop(.5,'#b3c8d6');gr.addColorStop(1,'#b3c8d6');g.fillStyle=gr;g.fillRect(0,0,4,256);
+  return makeTex(c,false);
+}
+function decalTex(type){const c=document.createElement('canvas');c.width=c.height=256;const g=c.getContext('2d');
+  if(type==='star'){g.translate(128,134);g.beginPath();for(let i=0;i<10;i++){const r=i%2?50:118,a=-Math.PI/2+i*Math.PI/5;g.lineTo(r*Math.cos(a),r*Math.sin(a))}
+    g.closePath();g.lineWidth=14;g.strokeStyle='#f0ece0';g.stroke();g.fillStyle='#b3261e';g.fill()}
+  else{c.height=128;g.font='bold 100px Bahnschrift,Arial,sans-serif';g.textAlign='center';g.textBaseline='middle';
+    g.lineWidth=12;g.strokeStyle='#1d1f1b';g.strokeText('279',128,66);g.fillStyle='#f0ece0';g.fillText('279',128,66)}
+  return makeTex(c,false);
+}
+
+const wear=noiseTex('#ececec',3200,.05),camo=camoTex(),zim=zimTex(),lawn=lawnTex();
+const Mat=(col,m=.35,r=.55,tex=wear,ext={})=>({color:hex2rgb(col),metal:m,rough:r,tex,bump:null,bumpScale:0,alpha:1,unlit:0,additive:0,fog:1,uvOff:[0,0],...ext});
+const paint=Mat('#4a4d4f',.15,.62);
+const paintSmooth=Mat('#4a4d4f',.15,.58);
+const dark=Mat('#232422',.6,.5),steel=Mat('#7d8083',.85,.35),trk=Mat('#3a3630',.72,.55),brass=Mat('#b08a42',.8,.35);
+const bore=Mat('#050505',0,1,null,{unlit:1});
+
+function uploadGeo(pos,norm,uv){
+  const makeBuf=(arr,sz)=>{const b=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,b);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(arr),gl.STATIC_DRAW);return{b,sz}};
+  return{p:makeBuf(pos,3),n:makeBuf(norm,3),u:makeBuf(uv,2),count:pos.length/3};
+}
+function hexaGeo(bbl,bbr,fbr,fbl,btl,btr,ftr,ftl){
+  const pos=[],norm=[],uvs=[];
+  const q=(a,b,c,d,uM)=>{
+    const n=V3.norm(V3.cross(V3.sub(b,a),V3.sub(c,a)));
+    for(const v of[a,b,c,a,c,d]){
+      pos.push(v[0],v[1],v[2]);norm.push(n[0],n[1],n[2]);
+      uvs.push(uM===1?v[2]*.25:v[0]*.25,uM===0?v[2]*.25:v[1]*.25);
+    }
+  };
+  q(btl,btr,ftr,ftl,0);q(bbl,fbl,fbr,bbr,0);q(fbl,ftl,ftr,fbr,1);q(bbr,btr,btl,bbl,1);q(fbr,ftr,btr,bbr,2);q(bbl,btl,ftl,fbl,2);
+  return uploadGeo(pos,norm,uvs);
+}
+function loftGeo(R,flat){
+  const m=R.length,n=R[0].length,pos=[],norm=[],uvs=[];
+  let c=[0,0,0],k=0;for(const r of R)for(const p of r){c=V3.add(c,p);k++}c=V3.scale(c,1/k);
+  const vn=R.map((r,i)=>r.map((p,j)=>{
+    const a=r[(j+1)%n],b=r[(j+n-1)%n],u=R[Math.min(m-1,i+1)][j],d=R[Math.max(0,i-1)][j];
+    let q=V3.cross(V3.sub(u,d),V3.sub(a,b));if(Math.hypot(...q)<1e-9)q=V3.sub(p,c);
+    q=V3.norm(q);return V3.dot(q,V3.sub(p,c))<0?V3.scale(q,-1):q}));
+  const tri=(a,b,cc,na,nb,nc)=>{
+    const fn=V3.cross(V3.sub(b,a),V3.sub(cc,a)),l=Math.hypot(...fn);if(l<1e-9)return;
+    const ctr=V3.scale(V3.add(V3.add(a,b),cc),1/3),sg=V3.dot(fn,V3.sub(ctr,c))<0?-1:1;
+    const P=sg>0?[a,b,cc]:[a,cc,b],N=sg>0?[na,nb,nc]:[na,nc,nb],f=V3.scale(fn,sg/l),ax=f.map(Math.abs),up=ax[1]>=ax[0]&&ax[1]>=ax[2];
+    for(let t=0;t<3;t++){const p=P[t];pos.push(...p);norm.push(...(flat?f:N[t]));
+      if(up)uvs.push(p[0]*.25,p[2]*.25);else if(ax[2]>=ax[0])uvs.push(p[0]*.25,p[1]*.25);else uvs.push(p[2]*.25,p[1]*.25)}
+  };
+  for(let i=0;i<m-1;i++)for(let j=0;j<n;j++){
+    const j2=(j+1)%n,A=R[i][j],B=R[i+1][j],C=R[i+1][j2],D=R[i][j2];
+    tri(A,B,C,vn[i][j],vn[i+1][j],vn[i+1][j2]);tri(A,C,D,vn[i][j],vn[i+1][j2],vn[i][j2]);
+  }
+  return uploadGeo(pos,norm,uvs);
+}
+function boxGeo(w,h,d){const x=w/2,y=h/2,z=d/2;return hexaGeo([-x,-y,-z],[-x,-y,z],[x,-y,z],[x,-y,-z],[-x,y,-z],[-x,y,z],[x,y,z],[x,y,-z])}
+function cylGeo(r1,r2,h,n=24,open=false){
+  const pos=[],norm=[],uvs=[],y0=-h/2,y1=h/2,sl=(r1-r2)/h;
+  const pushQ=(a,b,c,d,na,nb,nc,nd,ua,ub,uc,ud)=>{pos.push(...a,...b,...c,...a,...c,...d);norm.push(...na,...nb,...nc,...na,...nc,...nd);uvs.push(...ua,...ub,...uc,...ua,...uc,...ud)};
+  for(let i=0;i<n;i++){
+    const a0=i/n*6.283185,a1=(i+1)/n*6.283185,s0=Math.sin(a0),c0=Math.cos(a0),s1=Math.sin(a1),c1=Math.cos(a1);
+    const n0=V3.norm([s0,sl,c0]),n1=V3.norm([s1,sl,c1]);
+    pushQ([r2*s0,y1,r2*c0],[r1*s0,y0,r1*c0],[r1*s1,y0,r1*c1],[r2*s1,y1,r2*c1],n0,n0,n1,n1,[i/n,1],[i/n,0],[(i+1)/n,0],[(i+1)/n,1]);
+    if(!open&&r2>0){pos.push(0,y1,0,r2*s0,y1,r2*c0,r2*s1,y1,r2*c1);norm.push(0,1,0,0,1,0,0,1,0);uvs.push(.5,.5,c0*.5+.5,s0*.5+.5,c1*.5+.5,s1*.5+.5)}
+    if(!open&&r1>0){pos.push(0,y0,0,r1*s1,y0,r1*c1,r1*s0,y0,r1*c0);norm.push(0,-1,0,0,-1,0,0,-1,0);uvs.push(.5,.5,c1*.5+.5,s1*.5+.5,c0*.5+.5,s0*.5+.5)}
+  }
+  return uploadGeo(pos,norm,uvs);
+}
+function latheGeo(pts,n=32){
+  const pos=[],norm=[],uvs=[],pn=[];
+  for(let j=0;j<pts.length;j++){
+    const p0=pts[Math.max(0,j-1)],p1=pts[Math.min(pts.length-1,j+1)],dr=p1[0]-p0[0],dy=p1[1]-p0[1],l=Math.hypot(dr,dy)||1;
+    pn.push([dy/l,-dr/l]);
+  }
+  for(let j=0;j<pts.length-1;j++){
+    const[r0,y0]=pts[j],[r1,y1]=pts[j+1],[nr0,ny0]=pn[j],[nr1,ny1]=pn[j+1];
+    for(let i=0;i<n;i++){
+      const a0=i/n*6.283185,a1=(i+1)/n*6.283185,s0=Math.sin(a0),c0=Math.cos(a0),s1=Math.sin(a1),c1=Math.cos(a1);
+      const p00=[r0*s0,y0,r0*c0],p10=[r1*s0,y1,r1*c0],p11=[r1*s1,y1,r1*c1],p01=[r0*s1,y0,r0*c1];
+      const n00=[nr0*s0,ny0,nr0*c0],n10=[nr1*s0,ny1,nr1*c0],n11=[nr1*s1,ny1,nr1*c1],n01=[nr0*s1,ny0,nr0*c1];
+      pos.push(...p10,...p00,...p01,...p10,...p01,...p11);norm.push(...n10,...n00,...n01,...n10,...n01,...n11);
+      uvs.push(i/n,(j+1)/pts.length,i/n,j/pts.length,(i+1)/n,j/pts.length,i/n,(j+1)/pts.length,(i+1)/n,j/pts.length,(i+1)/n,(j+1)/pts.length);
+    }
+  }
+  return uploadGeo(pos,norm,uvs);
+}
+function torusGeo(R,r,nR=28,nr=8){
+  const pos=[],norm=[],uvs=[];
+  const pt=(u,v)=>{const th=u*6.283185,ph=v*6.283185,ct=Math.cos(th),st=Math.sin(th),cp=Math.cos(ph),sp=Math.sin(ph);
+    return[[(R+r*cp)*ct,(R+r*cp)*st,r*sp],[cp*ct,cp*st,sp],[u,v]]};
+  for(let i=0;i<nR;i++)for(let j=0;j<nr;j++){
+    const a=pt(i/nR,j/nr),b=pt((i+1)/nR,j/nr),c=pt((i+1)/nR,(j+1)/nr),d=pt(i/nR,(j+1)/nr);
+    pos.push(...a[0],...b[0],...c[0],...a[0],...c[0],...d[0]);norm.push(...a[1],...b[1],...c[1],...a[1],...c[1],...d[1]);uvs.push(...a[2],...b[2],...c[2],...a[2],...c[2],...d[2]);
+  }
+  return uploadGeo(pos,norm,uvs);
+}
+function sphereGeo(r,w=20,h=12){
+  const pos=[],norm=[],uvs=[];
+  for(let j=0;j<h;j++)for(let i=0;i<w;i++){
+    const pt=(u,v)=>{const ph=v*Math.PI,th=u*6.283185,x=-Math.cos(th)*Math.sin(ph),y=Math.cos(ph),z=Math.sin(th)*Math.sin(ph);return[[x*r,y*r,z*r],[x,y,z],[u,1-v]]};
+    const a=pt(i/w,j/h),b=pt(i/w,(j+1)/h),c=pt((i+1)/w,(j+1)/h),d=pt((i+1)/w,j/h);
+    pos.push(...a[0],...b[0],...c[0],...a[0],...c[0],...d[0]);norm.push(...a[1],...b[1],...c[1],...a[1],...c[1],...d[1]);uvs.push(...a[2],...b[2],...c[2],...a[2],...c[2],...d[2]);
+  }
+  return uploadGeo(pos,norm,uvs);
+}
+function icoGeo(r){
+  const t=(1+Math.sqrt(5))/2,v0=[[-1,t,0],[1,t,0],[-1,-t,0],[1,-t,0],[0,-1,t],[0,1,t],[0,-1,-t],[0,1,-t],[t,0,-1],[t,0,1],[-t,0,-1],[-t,0,1]].map(V3.norm);
+  const f=[[0,11,5],[0,5,1],[0,1,7],[0,7,10],[0,10,11],[1,5,9],[5,11,4],[11,10,2],[10,7,6],[7,1,8],[3,9,4],[3,4,2],[3,2,6],[3,6,8],[3,8,9],[4,9,5],[2,4,11],[6,2,10],[8,6,7],[9,8,1]];
+  const pos=[],norm=[],uvs=[],mid=(a,b)=>V3.norm(V3.add(a,b));
+  const sub=(a,b,c)=>{const n=V3.norm(V3.cross(V3.sub(b,a),V3.sub(c,a)));for(const p of[a,b,c]){pos.push(p[0]*r,p[1]*r,p[2]*r);norm.push(...n);uvs.push(0,0)}};
+  for(const[i,j,k]of f){const a=v0[i],b=v0[j],c=v0[k],ab=mid(a,b),bc=mid(b,c),ca=mid(c,a);sub(a,ab,ca);sub(b,bc,ab);sub(c,ca,bc);sub(ab,bc,ca)}
+  return uploadGeo(pos,norm,uvs);
+}
+function planeGeo(w,h,uScale=1){
+  const x=w/2,y=h/2;
+  return uploadGeo([-x,-y,0,x,-y,0,x,y,0,-x,-y,0,x,y,0,-x,y,0],[0,0,1,0,0,1,0,0,1,0,0,1,0,0,1,0,0,1],[0,0,uScale,0,uScale,uScale,0,0,uScale,uScale,0,uScale]);
+}
+function quadInfo(a,b,c,d){
+  const ctr=[(a[0]+b[0]+c[0]+d[0])*.25,(a[1]+b[1]+c[1]+d[1])*.25,(a[2]+b[2]+c[2]+d[2])*.25];
+  return{ctr,n:V3.norm(V3.cross(V3.sub(b,a),V3.sub(c,a)))};
+}
+
+// ---- Színtérgráf ----
+const sceneNodes=[],opaqueList=[],decalList=[],puffList=[],addList=[];
+function node(p=null){const n={p,ch:[],pos:[0,0,0],rot:[0,0,0],scale:[1,1,1],mat:M4.id(),world:M4.id(),matOv:null,geo:null,material:null,vis:true,wVis:true,shadow:true};if(p)p.ch.push(n);else sceneNodes.push(n);return n}
+function add(p,geo,material,x=0,y=0,z=0,list=opaqueList){const n=node(p);n.geo=geo;n.material=material;n.pos=[x,y,z];list.push(n);return n}
+const _boxG=boxGeo(1,1,1);
+function box(p,w,h,d,m,x=0,y=0,z=0){const n=add(p,_boxG,m,x,y,z);n.scale=[w,h,d];return n}
+function cyl(p,r,h,m,x=0,y=0,z=0,ax='y',r2=r,segs=24){
+  const n=add(p,cylGeo(r,r2,h,segs),m,x,y,z);
+  if(ax==='x')n.rot[2]=-Math.PI/2;if(ax==='z')n.rot[0]=Math.PI/2;return n;
+}
+function rod(p,a,b,r,m){
+  const d=V3.sub(b,a),len=Math.hypot(...d)||.001,up=V3.norm(d);
+  const ref=Math.abs(up[1])>.95?[1,0,0]:[0,1,0],rt=V3.norm(V3.cross(ref,up)),fw=V3.cross(up,rt);
+  const mid=V3.scale(V3.add(a,b),.5),n=add(p,cylGeo(r,r,len,10),m);
+  n.matOv=new Float32Array([rt[0],rt[1],rt[2],0, up[0],up[1],up[2],0, fw[0],fw[1],fw[2],0, mid[0],mid[1],mid[2],1]);
+  return n;
+}
+function orientFace(n,pos,normDir){
+  const z=V3.norm(normDir),ref=Math.abs(z[1])>.95?[1,0,0]:[0,1,0],x=V3.norm(V3.cross(ref,z)),y=V3.cross(z,x);
+  n.matOv=new Float32Array([x[0],x[1],x[2],0, y[0],y[1],y[2],0, z[0],z[1],z[2],0, pos[0],pos[1],pos[2],1]);
+}
+
+const skyNode=add(null,sphereGeo(160,24,14),Mat('#ffffff',0,1,skyTex(),{unlit:1,fog:0}));
+skyNode.shadow=false;opaqueList.pop();
+const gPlane=add(null,planeGeo(180,180,26),Mat('#ffffff',0,1,lawn,{rough:1}),0,0,0);
+gPlane.rot[0]=-Math.PI/2;gPlane.shadow=false;
+
+// ==== JAGDPANZER E 100 (WoT) - hátsó kazamata, 17 cm Pak, E 100 alváz ====
+const tank=node(null),hull=node(tank);
+const tireM=Mat('#2b2a27',.1,.85,null),lampMat=Mat('#ede8cf',0,.3,null,{unlit:1});
+const rustM=Mat('#5d4030',.3,.8);
+
+// 1. Test: hosszú E 100 alváz, széles fedélzet, lánctalp fölé nyúló oldalszoknya
+const whiteM=Mat('#e8e6da',.1,.5,null);
+{
+  const ring=(x,yb,yt,w)=>[[x,yb,-w],[x,yb,w],[x,yt,w],[x,yt,-w]];
+  // Keskeny alsó test: a lánctalp belső éle (z=1,45) tisztán elfér mellette (z=1,42)
+  add(hull,loftGeo([
+    ring(-4.50,.52,1.44,1.42),ring(-4.15,.44,1.44,1.42),ring(3.55,.44,1.44,1.42),
+    ring(4.25,.48,1.08,1.40),ring(4.70,.80,.96,1.28)
+  ],true),paint);
+  box(hull,.10,.95,2.84,paint,-4.51,.98,0);                   // hátsó lemez
+  box(hull,8.10,.12,4.64,paint,-.55,1.40,0);                  // széles fedélzet a lánctalpak fölött
+  // Középső homloklemez a lánctalpak között, hosszú enyhe lejtéssel az orrig
+  add(hull,hexaGeo(
+    [3.45,1.36,-1.46],[3.45,1.36,1.46],[4.72,.88,1.34],[4.72,.88,-1.34],
+    [3.45,1.46,-1.46],[3.45,1.46,1.46],[4.72,.98,1.34],[4.72,.98,-1.34]),paint);
+  add(hull,hexaGeo(                                            // alsó orrlemez
+    [4.38,.42,-1.40],[4.38,.42,1.40],[4.72,.88,1.34],[4.72,.88,-1.34],
+    [4.30,.52,-1.40],[4.30,.52,1.40],[4.72,.98,1.34],[4.72,.98,-1.34]),paint);
+  for(const s of[-1,1]){
+    const sk=box(hull,8.10,.50,.07,paint,-.55,1.16,s*2.285);  // oldalszoknya a futógörgők felső része előtt
+    sk.rot[0]=-s*.08;
+    const fd=box(hull,.98,.05,.94,paint,3.92,1.415,s*1.88);   // elülső sárvédő a hajtókerék fölött
+    fd.rot[2]=-.14;
+    const mf=box(hull,.05,.52,.94,paint,4.42,1.08,s*1.88);    // sárfogó a lánctalp előtt, nem ér hozzá
+    mf.rot[2]=.10;
+    const mr=box(hull,.05,.50,.94,paint,-4.66,1.08,s*1.88);   // hátsó sárfogó
+    mr.rot[2]=-.08;
+    for(let i=0;i<10;i++)cyl(hull,.035,.045,steel,-4.05+i*.80,1.30,s*2.325,'z',.035,8); // szoknyacsavarok
+    rod(hull,[-3.60,1.06,s*2.36],[2.55,1.06,s*2.36],.028,steel);                        // vonókábel
+    for(const x of[-3.60,-1.20,1.20,2.55])box(hull,.10,.12,.06,dark,x,1.06,s*2.35);
+    // vonószemek a homloklemezen, nagy kengyelekkel
+    const tb=box(hull,.36,.08,.22,paint,4.16,1.17,s*.88);tb.rot[2]=-.361;
+    add(hull,torusGeo(.115,.033,18,8),steel,4.36,1.03,s*.88);
+    box(hull,.14,.16,.18,paint,-4.58,.86,s*.85);              // vonószem hátul
+    add(hull,torusGeo(.105,.030,18,8),steel,-4.68,.86,s*.85);
+    // vezető és rádiós búvónyílása, periszkópok a kazamata előtti fedélzeten
+    box(hull,.82,.06,.76,paintSmooth,2.62,1.475,s*.72);
+    box(hull,.36,.09,.32,dark,3.12,1.48,s*.72);
+    box(hull,.05,.05,.22,steel,2.30,1.52,s*.72);
+    box(hull,.98,.05,.64,dark,1.68,1.475,s*1.04);             // motorrács
+    for(let i=0;i<7;i++)box(hull,.05,.04,.56,paintSmooth,1.30+i*.13,1.51,s*1.04);
+    // kipufogódob a kazamata oldala mellett a fedélzeten
+    cyl(hull,.11,1.15,rustM,.55,1.60,s*2.12,'x');
+    cyl(hull,.06,.34,rustM,1.24,1.60,s*2.12,'x');
+    box(hull,.10,.14,.12,dark,.15,1.50,s*2.12);box(hull,.10,.14,.12,dark,.95,1.50,s*2.12);
+    box(hull,.50,.22,.30,rustM,-4.32,1.57,s*2.14);            // emelőtuskó hátul a fedélzeten
+  }
+  cyl(hull,.26,.07,paintSmooth,1.58,1.48,0);                  // üzemanyag-betöltő
+  box(hull,.16,.10,.16,dark,4.02,1.46,-1.95);                 // fényszóró a bal sárvédőn
+  cyl(hull,.105,.17,dark,4.05,1.57,-1.95,'x');
+  cyl(hull,.082,.03,lampMat,4.145,1.57,-1.95,'x');
+  {const m=add(hull,sphereGeo(.175,18,12),paint,4.04,1.23,.74);m.scale=[.72,1,1]; // géppuska gömbcsukló
+   rod(hull,[4.12,1.22,.74],[4.52,1.12,.74],.026,dark);}
+  for(let i=0;i<6;i++)for(const s of[-1,1])                   // homloklemez csavarjai
+    rod(hull,[3.72+i*.17,1.40-i*.064,s*1.30],[3.75+i*.17,1.47-i*.064,s*1.30],.032,steel);
+}
+
+// 2. Kazamata: a test hosszának mintegy 60%-át teszi ki, döntött oldalakkal és homloklemezzel
+{
+  add(hull,hexaGeo(
+    [-4.48,1.40,-2.02],[-4.48,1.40,2.02],[1.05,1.40,2.02],[1.05,1.40,-2.02],
+    [-4.30,3.12,-1.58],[-4.30,3.12,1.58],[-0.55,3.12,1.58],[-0.55,3.12,-1.58]),paint);
+  box(hull,3.95,.07,3.26,paint,-2.42,3.145,0);                // tetőlemez peremmel
+  const hw=y=>2.02-(y-1.44)*.262;                             // kazamata fél-szélessége adott magasságban
+  // hátsó kétszárnyú ajtó
+  for(const s of[-1,1]){
+    const d=box(hull,.07,1.52,1.26,paintSmooth,-4.435,2.26,s*.65);d.rot[2]=-.107;
+    const h=box(hull,.05,.32,.06,steel,-4.50,2.26,s*.14);h.rot[2]=-.107;
+    for(const y of[1.70,2.80])box(hull,.09,.17,.11,dark,-4.40,y,s*1.26);
+  }
+  for(let i=0;i<4;i++)rod(hull,[-4.56,1.52+i*.11,-.55],[-4.56,1.52+i*.11,.55],.027,steel);
+  // tető: légvédelmi kupola kiságyúval, búvónyílások, szellőző, periszkópok, antenna
+  cyl(hull,.44,.18,paintSmooth,-3.55,3.27,-.70);
+  cyl(hull,.40,.06,dark,-3.55,3.38,-.70);
+  {const g=node(hull);g.pos=[-3.55,3.40,-.70];g.rot[2]=.62;
+   cyl(g,.055,.95,dark,.42,0,0,'x',.04,14);cyl(g,.085,.22,dark,.78,0,0,'x',.085,14);
+   box(g,.30,.22,.30,paint,0,-.05,0);}
+  cyl(hull,.34,.07,paintSmooth,-2.30,3.215,.75);
+  cyl(hull,.34,.07,paintSmooth,-3.72,3.215,.70);
+  box(hull,.10,.05,.24,steel,-2.30,3.27,.75);
+  {const v=add(hull,sphereGeo(.30,20,12),paintSmooth,-1.35,3.18,-.85);v.scale=[1,.55,1];}
+  for(const z of[-.45,.45])box(hull,.20,.11,.16,dark,-0.82,3.23,z);
+  for(const x of[-0.72,-4.12])for(const s of[-1,1])
+    add(hull,torusGeo(.08,.022,14,6),steel,x,3.20,s*1.36);
+  cyl(hull,.05,.12,dark,-4.05,3.23,1.25);
+  rod(hull,[-4.05,3.28,1.25],[-4.24,5.20,1.25],.013,steel);
+  // oldalsó részletek: három sor rögzítőhorog, tisztítórudak, szerszámosláda
+  for(const s of[-1,1]){
+    for(const y of[1.85,2.25,2.65]){
+      const xMax=1.05-(y-1.44)*.952-.28;
+      for(let x=-3.45;x<xMax;x+=.58){
+        const b=box(hull,.17,.05,.06,paintSmooth,x,y,s*(hw(y)+.02));b.rot[0]=-s*.256;
+        const t=box(hull,.05,.11,.05,paintSmooth,x+.05,y-.05,s*(hw(y)+.075));t.rot[0]=-s*.256;
+      }
+    }
+    rod(hull,[-3.60,2.90,s*(hw(2.90)+.05)],[-0.95,2.90,s*(hw(2.90)+.05)],.033,steel);
+    for(const x of[-3.40,-2.25,-1.10])box(hull,.09,.12,.07,dark,x,2.90,s*(hw(2.90)+.03));
+    const tb=box(hull,1.10,.19,.09,paintSmooth,-3.55,1.66,s*(hw(1.66)+.045));tb.rot[0]=-s*.256;
+  }
+  // Balkenkreuz a kazamata hátsó oldalán
+  const crossTex=(()=>{const c=document.createElement('canvas');c.width=c.height=256;
+    const g=c.getContext('2d');g.clearRect(0,0,256,256);
+    const bar=(w,h,col)=>{g.fillStyle=col;g.fillRect(128-w/2,128-h/2,w,h);g.fillRect(128-h/2,128-w/2,h,w)};
+    bar(196,64,'#e8e4d8');bar(180,48,'#1c1c1c');
+    return makeTex(c,false)})();
+  const crossM=Mat('#ffffff',0,.6,crossTex);
+  for(const s of[-1,1]){
+    const d=add(hull,planeGeo(.54,.54),crossM,0,0,0,decalList);d.shadow=false;
+    orientFace(d,[-3.92,2.70,s*(hw(2.70)+.015)],[0,.254,s*.967]);
+  }
+}
+
+// 3. Futómű: oldalanként 6 nagy futógörgő, elöl hajtókerék, hátul feszítőkerék.
+// A lánc alsó ága a talaj fölött fut (kapaszkodó éle y=0,02), belső éle nem vág a testbe.
+const rolls=[];
+function tangent(a,b){const dx=b.x-a.x,dy=b.y-a.y,L=Math.hypot(dx,dy),dl=Math.atan2(dy,dx),ac=Math.acos(Math.max(-1,Math.min(1,(a.r-b.r)/L)));
+  for(const t of[dl+ac,dl-ac])if(-Math.sin(t)*dx+Math.cos(t)*dy>0)return t;return dl}
+function beltLUT(cs){
+  const m=cs.length,pts=[],al=[],roll=[];
+  for(let i=0;i<m;i++)al.push(tangent(cs[i],cs[(i+1)%m]));
+  const P=(i,a)=>[cs[i].x+cs[i].r*Math.cos(a),cs[i].y+cs[i].r*Math.sin(a)];
+  const push=p=>{const q=pts[pts.length-1];if(!q||Math.hypot(p[0]-q[0],p[1]-q[1])>1e-4)pts.push(p)};
+  for(let i=0;i<m;i++){
+    const a0=al[(i+m-1)%m],a1=al[i];let d=a1-a0;while(d<-1e-6)d+=6.2832;if(d<1e-6)d=0;
+    const st=Math.max(1,Math.ceil(d/.12));
+    for(let k=0;k<=st;k++)push(P(i,a0+d*k/st));
+    if(i===m-2){const A=P(i,a1),B=P(m-1,a1),K=[0,.25,.5,.75];
+      for(let k=1;k<48;k++){const t=k/48,j=Math.min(3,Math.floor(t*4)),tau=(t-K[j])*4;
+        push([A[0]+(B[0]-A[0])*t,A[1]+(B[1]-A[1])*t-.045*4*tau*(1-tau)])}
+      for(const t of[.25,.5,.75])roll.push([A[0]+(B[0]-A[0])*t,A[1]+(B[1]-A[1])*t]);}
+  }
+  const L=[];let PL=0;
+  for(let i=0;i<pts.length;i++){const p0=pts[i],p1=pts[(i+1)%pts.length];L.push({x:p0[0],y:p0[1],ang:Math.atan2(p1[1]-p0[1],p1[0]-p0[0]),d:PL});PL+=Math.hypot(p1[0]-p0[0],p1[1]-p0[1])}
+  return{PL,roll,at:dist=>{
+    const t=((dist%PL)+PL)%PL;let lo=0,hi=L.length-1;
+    while(lo<hi){const mid=(lo+hi+1)>>1;if(L[mid].d<=t)lo=mid;else hi=mid-1}
+    const a=L[lo],b=L[(lo+1)%L.length],sg=(b.d>a.d?b.d-a.d:PL-a.d)||1,f=(t-a.d)/sg;
+    let da=b.ang-a.ang;if(da>Math.PI)da-=6.2832;if(da<-Math.PI)da+=6.2832;
+    return[a.x+(b.x-a.x)*f,a.y+(b.y-a.y)*f,a.ang+da*f]}};
+}
+
+const tireG=cylGeo(.56,.56,.18,32),rimG=cylGeo(.42,.42,.20,26),hubG=cylGeo(.15,.15,.78,14),
+      idlG=cylGeo(.48,.48,.18,28),sprG=cylGeo(.38,.38,.50,22),ringG=torusGeo(.30,.035,28,8),
+      retG=cylGeo(.12,.12,.20,18);
+const cz=(p,g,m,x,y,z)=>{const n=add(p,g,m,x,y,z);n.rot[0]=Math.PI/2;return n};
+const shoeG=boxGeo(.26,.07,.78),hornG=boxGeo(.09,.11,.10),groG=boxGeo(.06,.045,.72),trk2=[];
+let toff=0;
+for(const s of[-1,1]){
+  const zc=s*1.84,xs=[0,1,2,3,4,5].map(i=>-3.30+i*1.26);
+  xs.forEach(x=>{
+    const g=node(hull);g.pos=[x,.70,zc];
+    for(const zo of[-.24,.24]){cz(g,tireG,tireM,0,0,zo);cz(g,rimG,paintSmooth,0,0,zo)}
+    cz(g,hubG,dark,0,0,0);
+    add(g,ringG,dark,0,0,s*.35);
+    for(let k=0;k<8;k++){const a=k/8*6.2832;
+      box(g,.065,.065,.05,steel,Math.cos(a)*.27,Math.sin(a)*.27,s*.35)}
+    rolls.push({g,r:.56});
+  });
+  {const g=node(hull);g.pos=[3.82,.80,zc];                    // hajtókerék elöl
+   cz(g,sprG,paintSmooth,0,0,0);cz(g,hubG,dark,0,0,0);
+   for(let k=0;k<14;k++){const a=k/14*6.2832;
+     box(g,.10,.13,.52,steel,Math.cos(a)*.44,Math.sin(a)*.44,0).rot[2]=a}
+   rolls.push({g,r:.48});}
+  {const g=node(hull);g.pos=[-4.08,.80,zc];                   // feszítőkerék hátul
+   for(const zo of[-.24,.24]){cz(g,idlG,tireM,0,0,zo);cz(g,rimG,paintSmooth,0,0,zo)}
+   cz(g,hubG,dark,0,0,0);rolls.push({g,r:.48});}
+  const B=beltLUT([...xs.map(x=>({x,y:.70,r:.60})),{x:3.82,y:.80,r:.50},{x:-4.08,y:.80,r:.52}]);
+  for(const[x,y]of B.roll){const g=node(hull);g.pos=[x,y-.16,zc];
+    cz(g,retG,dark,0,0,0);rolls.push({g,r:.12})}
+  const N=Math.round(B.PL/.285),sh=[];
+  for(let i=0;i<N;i++){const e=add(hull,shoeG,trk,0,0,zc);
+    add(e,hornG,trk,0,.085,0).shadow=false;add(e,groG,trk,0,-.055,0).shadow=false;sh.push(e)}
+  trk2.push({B,N,sh});
+}
+function tracks(){for(const t of trk2)for(let i=0;i<t.N;i++){
+  const[x,y,a]=t.B.at(i*t.B.PL/t.N+toff),e=t.sh[i];e.pos[0]=x;e.pos[1]=y;e.rot[2]=a}}
+tracks();
+
+// 4. Löveg: oldalirány +-8 fok, emelés -6/+17 fok (WoT), 17 cm Pak csőszájfékkel.
+// A homloklemezen vastag, körben szegecselt keretlemez ül, abból türemkedik ki
+// a hatalmas kúpos lövegpajzs.
+const tur=node(tank);tur.pos=[.117,2.42,0];
+const elev=node(tur);
+{
+  const C=[.117,2.42,0],u=[-.690,.724,0],n=[.724,.690,0];     // homloklemez síkja a löveg magasságában
+  const fp=(su,sz,sn)=>{
+    const hw2=1.10-.16*((su+1)/2);
+    return[C[0]+u[0]*su*.82+n[0]*(sn*.14-.03),
+           C[1]+u[1]*su*.82+n[1]*(sn*.14-.03),
+           sz*hw2];
+  };
+  add(hull,hexaGeo(fp(-1,-1,0),fp(-1,1,0),fp(-1,1,1),fp(-1,-1,1),
+                   fp(1,-1,0),fp(1,1,0),fp(1,1,1),fp(1,-1,1)),paint);
+  const rivet=(su,sz)=>{
+    const a=fp(su,sz,1),b=[a[0]+n[0]*.075,a[1]+n[1]*.075,a[2]];
+    rod(hull,a,b,.052,paintSmooth);
+    add(hull,sphereGeo(.058,12,9),paintSmooth,b[0],b[1],b[2]);
+  };
+  for(let i=0;i<6;i++){const sz=-.80+i*.32;rivet(.84,sz);rivet(-.84,sz)}
+  for(let i=0;i<5;i++){const su=-.64+i*.32;rivet(su,.87);rivet(su,-.87)}
+}
+// Nagy, előrenyúló kúpos lövegpajzs: alapja 1,6 m átmérőjű, 1,1 m-t áll ki a lemezből
+add(elev,latheGeo([[0,-.70],[.50,-.70],[.66,-.42],[.71,-.12],[.70,.16],[.62,.46],[.50,.74],[.38,.96],[.31,1.08],[0,1.08]],40),paint).rot[2]=-Math.PI/2;
+cyl(elev,.29,.32,paintSmooth,1.10,0,0,'x',.27,28);            // pajzs gallérja
+add(elev,torusGeo(.09,.025,16,7),steel,.28,.66,0);            // emelőszem a pajzs tetején
+for(const[by,bz]of[[.32,0],[-.32,0],[0,.32],[0,-.32]])       // pajzs csavarjai
+  cyl(elev,.045,.10,steel,.78,by,bz,'x',.045,6);
+const bar128=node(elev);
+// Lépcsős, vastag tövű cső perforált csőszájfékkel és fehér gyűrűkkel
+const pr=[[0,-.40],[.295,-.40],[.295,1.55],[.26,1.75],[.235,2.70],[.205,4.60],[.185,6.20],
+  [.175,7.30],[.255,7.42],[.265,8.18],[.235,8.32],[.112,8.32],[.112,7.95],[0,7.95]];
+add(bar128,latheGeo(pr,40),paintSmooth).rot[2]=-Math.PI/2;
+{const holeRimM=Mat('#333435',.55,.6,null),holeM=Mat('#000000',0,1,null,{unlit:1});
+ for(let row=0;row<4;row++){const hx=7.55+row*.18;
+  for(let k=0;k<12;k++){const a=k/12*6.2832+(row%2)*.262,cy=Math.cos(a),sz=Math.sin(a);
+   // besüllyesztett sötét furat: mélyfekete zárólap a csőszájfék felületének
+   // (r=0,265) síkjában, körülötte besüllyesztett sötét peremgyűrű adja a mélységet
+   const hd=add(bar128,sphereGeo(.052,20,12),holeM);hd.shadow=false;
+   orientFace(hd,[hx,cy*.258,sz*.258],[0,cy,sz]);
+   hd.matOv[8]*=.3;hd.matOv[9]*=.3;hd.matOv[10]*=.3;
+   const rimH=add(bar128,torusGeo(.054,.009,20,8),holeRimM);
+   rimH.shadow=false;orientFace(rimH,[hx,cy*.260,sz*.260],[0,cy,sz])}}
+ for(let i=0;i<9;i++)                                          // pontosan 9 fehér gyűrű
+   add(bar128,torusGeo(.178,.018,32,9),whiteM,6.42+i*.095,0,0).rot[1]=Math.PI/2;
+ // üreges csőtorkolat: sötét belső cső mélységgel és lekerekített perem
+ const boreM=Mat('#17181a',.2,.9,null);
+ add(bar128,latheGeo([[.110,8.335],[.110,7.88],[0,7.88]],28),boreM).rot[2]=-Math.PI/2;
+ const rim=add(bar128,torusGeo(.168,.062,32,10),paintSmooth,8.32,0,0);
+ rim.rot[1]=Math.PI/2;rim.scale=[1,1,.45];}
+const flash128=node(bar128);flash128.pos=[8.38,0,0];flash128.vis=false;
+const flMat128=Mat('#ffc55a',0,1,null,{unlit:1,alpha:.94,additive:1,fog:0});
+add(flash128,cylGeo(.85,0,4.2,16,true),flMat128,2.2,0,0,addList).rot[2]=-Math.PI/2;
+add(flash128,sphereGeo(.5,16,12),flMat128,.6,0,0,addList);
+for(const s of[-1,1])add(flash128,cylGeo(.5,0,1.9,14,true),flMat128,.15,0,s*1.05,addList).rot[0]=s*Math.PI/2;
+flash128.ch.forEach(c=>c.shadow=false);
+
+// ---- Füst, talajpor, vezérlés ----
+const puffs=[],puffG=icoGeo(.18);
+function puff(p,v,col,size,life,grow,op){
+  const m=Mat(col,0,1,null,{alpha:op});
+  const o=add(null,puffG,m,p[0],p[1],p[2],puffList);o.shadow=false;o.scale=[size,size,size];
+  puffs.push({o,v,size,life,grow,op,age:0});
+}
+
+const $=id=>document.getElementById(id);
+let shot128=9,flPos=[0,0,0],flInt=0;
+
+$('f').onclick=()=>{
+  if(shot128<2.5)return;shot128=0;
+  const p=M4.mulVec4(bar128.world,[8.55,0,0,1]),d=V3.norm(M4.mulVec4(bar128.world,[1,0,0,0])),sd=V3.norm(V3.cross(d,[0,1,0]));
+  for(let i=0;i<50;i++){const sp=Math.random()*9,rv=[Math.random()-.5,Math.random()-.5,Math.random()-.5];puff(p,V3.add(V3.scale(d,sp),V3.scale(rv,2.3)),'#c0b8ae',1.1,3.3,3.0,.46)}
+  for(let i=0;i<28;i++){const k=i%2?1:-1;puff(p,V3.add(V3.scale(sd,k*(2+Math.random()*5)),V3.scale(d,Math.random()*2)),'#c0b8ae',.8,2.6,2.6,.4)}
+  for(let i=0;i<130;i++){const a=Math.random()*6.28,sp=(1.8+Math.random()*5.4)*Math.max(.35,1-d[1]);puff([p[0]+Math.cos(a)*1.0,.15,p[2]+Math.sin(a)*1.0],[Math.cos(a)*sp,.35+Math.random()*1.1,Math.sin(a)*sp],i%2?'#a8946c':'#8c7a57',1.0+Math.random(),2.6+Math.random()*2,1.8,.42)}
+};
+$('z').onchange=e=>{paint.bump=e.target.value=='1'?zim:null;paint.bumpScale=.03};
+$('c').onchange=e=>{
+  const v=e.target.value;
+  if(v==='camo'){paint.tex=paintSmooth.tex=camo;paint.color=paintSmooth.color=[1,1,1]}
+  else{paint.tex=paintSmooth.tex=wear;paint.color=paintSmooth.color=hex2rgb(v)}
+};
+
+// ---- Kamera ----
+let th=.72,ph=1.22,dist=innerWidth<innerHeight?20.5:17.5,last=-1e9;
+const pts=new Map(),touch=()=>last=performance.now();
+const zoom=k=>{dist=Math.min(48,Math.max(7,dist*k));touch()};
+cv.onpointerdown=e=>{cv.setPointerCapture(e.pointerId);pts.set(e.pointerId,[e.clientX,e.clientY]);touch()};
+cv.onpointermove=e=>{
+  const o=pts.get(e.pointerId);if(!o)return;const n=[e.clientX,e.clientY];
+  if(pts.size===1){th+=(n[0]-o[0])*.007;ph=Math.min(1.52,Math.max(.15,ph-(n[1]-o[1])*.007))}
+  else{const q=[...pts].find(a=>a[0]!=e.pointerId)[1],h=a=>Math.hypot(a[0]-q[0],a[1]-q[1]);zoom(h(o)/(h(n)||1))}
+  pts.set(e.pointerId,n);touch();
+};
+cv.onpointerup=cv.onpointercancel=e=>{pts.delete(e.pointerId);touch()};
+addEventListener('keydown',e=>{
+  if(/INPUT|SELECT/.test(document.activeElement.tagName))return;
+  if(e.key==='ArrowLeft'){th-=.12;touch()}else if(e.key==='ArrowRight'){th+=.12;touch()}
+  else if(e.key==='ArrowUp'){ph=Math.max(.15,ph-.08);touch()}
+  else if(e.key==='ArrowDown'){ph=Math.min(1.52,ph+.08);touch()}else return;
+  e.preventDefault();
+});
+cv.addEventListener('wheel',e=>{e.preventDefault();zoom(Math.exp(e.deltaY*.001))},{passive:false});
+
+function resize(){
+  const dpr=Math.min(devicePixelRatio,2);
+  cv.width=Math.floor(innerWidth*dpr);cv.height=Math.floor(innerHeight*dpr);
+}
+addEventListener('resize',resize);resize();
+
+const tmpN=new Float32Array(9);
+function updateGraph(n,pw,pv=true){
+  n.wVis=pv&&n.vis;
+  if(n.matOv)n.mat.set(n.matOv);else M4.compose(n.mat,n.pos,n.rot,n.scale);
+  if(pw)M4.mul(n.world,pw,n.mat);else n.world.set(n.mat);
+  for(const c of n.ch)updateGraph(c,n.world,n.wVis);
+}
+function bindBuf(loc,buf){if(loc<0)return;gl.bindBuffer(gl.ARRAY_BUFFER,buf.b);gl.enableVertexAttribArray(loc);gl.vertexAttribPointer(loc,buf.sz,gl.FLOAT,false,0,0)}
+function drawShadowPass(lVP){
+  gl.bindFramebuffer(gl.FRAMEBUFFER,shFB);gl.viewport(0,0,SH_SIZE,SH_SIZE);
+  gl.clearColor(1,1,1,1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+  gl.useProgram(shProg);gl.uniformMatrix4fv(shU.uLightVP,false,lVP);
+  gl.enable(gl.CULL_FACE);gl.cullFace(gl.BACK);gl.enable(gl.DEPTH_TEST);gl.depthMask(true);
+  for(const n of opaqueList){
+    if(!n.wVis||!n.shadow||!n.geo)continue;
+    gl.uniformMatrix4fv(shU.uModel,false,n.world);
+    bindBuf(shA,n.geo.p);gl.drawArrays(gl.TRIANGLES,0,n.geo.count);
+  }
+  gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+}
+function drawNode(n){
+  if(!n.wVis||!n.geo)return;
+  const m=n.material;
+  gl.uniformMatrix4fv(mU.uModel,false,n.world);
+  M4.norm3(tmpN,n.world);gl.uniformMatrix3fv(mU.uNormMat,false,tmpN);
+  gl.uniform3fv(mU.uColor,m.color);
+  gl.uniform1f(mU.uMetal,m.metal);gl.uniform1f(mU.uRough,m.rough);
+  gl.uniform1f(mU.uAlpha,m.alpha);gl.uniform1f(mU.uUnlit,m.unlit);
+  gl.uniform1f(mU.uFogOn,m.fog);gl.uniform1f(mU.uAdditive,m.additive);
+  gl.uniform2fv(mU.uUvOff,m.uvOff);
+  if(m.tex){gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,m.tex);gl.uniform1i(mU.uTex,0);gl.uniform1f(mU.uHasTex,1)}
+  else gl.uniform1f(mU.uHasTex,0);
+  if(m.bump){gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,m.bump);gl.uniform1i(mU.uBump,1);gl.uniform1f(mU.uHasBump,1);gl.uniform1f(mU.uBumpScale,m.bumpScale)}
+  else gl.uniform1f(mU.uHasBump,0);
+  bindBuf(mA.p,n.geo.p);bindBuf(mA.n,n.geo.n);bindBuf(mA.u,n.geo.u);
+  gl.drawArrays(gl.TRIANGLES,0,n.geo.count);
+}
+
+const lVP=M4.mul(new Float32Array(16),M4.ortho(-15,15,-15,15,1,45),M4.lookAt([12,16,8],[0.8,1,0],[0,1,0]));
+const fogCol=hex2rgb('#b3c8d6');
+let prev=performance.now(),spd=0,dtimer=0;
+elev.rot[2]=2*Math.PI/180;
+
+function frame(now){
+  const dt=Math.min(.05,Math.max(0,(now-prev)/1000));prev=now;
+  shot128+=dt;
+  const tv=+$('t').value,ev=+$('e').value,kmh=+$('v').value,k=Math.min(1,dt*2.4);
+  $('tl').textContent=`Löveg oldalirány ${tv}°`;$('el').textContent=`Ágyú emelés ${ev}°`;$('sl').textContent=`Sebesség ${kmh} km/h`;
+  tur.rot[1]+=(-tv*Math.PI/180-tur.rot[1])*k;
+  elev.rot[2]+=(ev*Math.PI/180-elev.rot[2])*Math.min(1,dt*3.5);
+  spd+=(kmh/3.6-spd)*Math.min(1,dt*1.5);
+
+  if(spd>.01){
+    toff-=spd*dt;tracks();
+    for(const w of rolls)w.g.rot[2]-=spd*dt/w.r;
+    gPlane.material.uvOff[0]=(gPlane.material.uvOff[0]+spd*dt/(180/26))%1;
+    if((dtimer+=dt)>.08){dtimer=0;
+      for(const s of[-1,1])puff([1.45,1.60,s*2.12],[.4,.7,0],'#686864',.26,1.5,1.1,.3);
+      for(const s of[-1,1])puff([-4.55,.2,s*1.84],[0,.45+Math.random()*.5,(Math.random()-.5)*.8],'#9b8a68',.68,1.8,1.5,Math.min(.32,spd*.06));
+    }
+  }
+  tank.pos[1]=spd>.15?Math.sin(now*.022)*.005*Math.min(1,spd/2.5):0;
+
+  bar128.pos[0]=shot128<.08?-.62*shot128/.08:shot128<2.1?-.62*(1-(shot128-.08)/2.02)**2:0;
+  flash128.vis=shot128<.11;if(flash128.vis){const s=.9+Math.random()*.3;flash128.scale=[s,s,s]}
+
+  const rock=shot128<1.8?-.028*Math.sin(shot128*14)*Math.exp(-shot128*4.2):0;
+  tank.rot[2]=rock*Math.cos(tur.rot[1]);tank.rot[0]=-rock*Math.sin(tur.rot[1]);
+
+  for(let i=puffs.length;i--;){
+    const p=puffs[i];p.age+=dt;
+    p.o.pos[0]+=(p.v[0]-spd)*dt;p.o.pos[1]+=p.v[1]*dt;p.o.pos[2]+=p.v[2]*dt;
+    const dmp=Math.exp(-2.2*dt);p.v[0]*=dmp;p.v[1]=p.v[1]*dmp+dt*.12;p.v[2]*=dmp;
+    const sc=p.size+p.age*p.grow;p.o.scale=[sc,sc,sc];
+    p.o.material.alpha=Math.max(0,p.op*(1-p.age/p.life));
+    if(p.age>p.life){puffList.splice(puffList.indexOf(p.o),1);puffs.splice(i,1)}
+  }
+
+  if(!pts.size&&now-last>2000)th+=dt*.16;
+  const asp=cv.width/cv.height,fov=asp<1?2*Math.atan(.52/asp)*180/Math.PI:40,ly=asp<1?1.5:1.7,ty=asp<1?-5.5:ly;
+  const q=Math.max(0,1-shot128/.55)*.18;
+  const eye=[1.35+dist*Math.sin(ph)*Math.cos(th)+(Math.random()-.5)*q,ly+dist*Math.cos(ph)+(Math.random()-.5)*q,dist*Math.sin(ph)*Math.sin(th)];
+  const VP=M4.mul(new Float32Array(16),M4.persp(fov,asp,.1,240),M4.lookAt(eye,[1.35,ty,0],[0,1,0]));
+
+  for(const n of sceneNodes)updateGraph(n,null,true);
+  for(const n of puffList)updateGraph(n,null,true);
+  if(flash128.wVis){flPos=M4.mulVec4(flash128.world,[0,0,0,1]);flInt=8.5*(1-shot128/.11)}
+  else{flPos=[0,0,0];flInt=0}
+
+  drawShadowPass(lVP);
+
+  gl.viewport(0,0,cv.width,cv.height);
+  gl.clearColor(.702,.784,.839,1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+  gl.useProgram(mainProg);
+  gl.uniformMatrix4fv(mU.uVP,false,VP);gl.uniformMatrix4fv(mU.uLightVP,false,lVP);
+  gl.uniform3fv(mU.uEye,eye);gl.uniform3fv(mU.uFlashPos,flPos);gl.uniform1f(mU.uFlashInt,flInt);
+  gl.uniform3fv(mU.uFogCol,fogCol);
+  gl.activeTexture(gl.TEXTURE2);gl.bindTexture(gl.TEXTURE_2D,shTex);gl.uniform1i(mU.uShadow,2);
+
+  gl.disable(gl.BLEND);gl.depthMask(false);gl.cullFace(gl.FRONT);
+  drawNode(skyNode);
+
+  gl.depthMask(true);gl.enable(gl.DEPTH_TEST);gl.cullFace(gl.BACK);
+  for(const n of opaqueList)drawNode(n);
+
+  gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
+  gl.enable(gl.POLYGON_OFFSET_FILL);gl.polygonOffset(-2,-2);
+  for(const n of decalList)drawNode(n);
+  gl.disable(gl.POLYGON_OFFSET_FILL);
+
+  gl.depthMask(false);
+  for(const n of puffList)drawNode(n);
+  gl.blendFunc(gl.SRC_ALPHA,gl.ONE);
+  for(const n of addList)drawNode(n);
+  gl.depthMask(true);gl.disable(gl.BLEND);
+
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+})();
+</script></body></html>
