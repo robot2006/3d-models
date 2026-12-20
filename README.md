@@ -2,7 +2,7 @@
 
 A collection of self-contained single-file HTML 3D models. Each model is 100% offline and portable: no external scripts, no CDN, no network requests. Just open the HTML file in any browser.
 
-**Models in the collection: 10**
+**Models in the collection: 11**
 
 | Model | File |
 |---|---|
@@ -16,3 +16,4 @@ A collection of self-contained single-file HTML 3D models. Each model is 100% of
 | Object 279 (e) | [Object-279e.html](Object-279e.html) |
 | Jagdpanzer E 100 | [Jagdpanzer-E100.html](Jagdpanzer-E100.html) |
 | IS-7 | [IS-7.html](IS-7.html) |
+| ISU-152 | [ISU-152.html](ISU-152.html) |
