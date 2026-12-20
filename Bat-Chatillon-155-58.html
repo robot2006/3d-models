@@ -1,0 +1,1193 @@
+<!DOCTYPE html>
+<html lang="hu"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
+<link rel="icon" href="data:,">
+<title>Bat.-Châtillon 155 58</title>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#9fb4c2;font:13px Bahnschrift,"DIN Alternate",system-ui,sans-serif}
+canvas{display:block;width:100%;height:100%;touch-action:none}
+#p{position:fixed;left:10px;right:10px;bottom:calc(10px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)));max-width:360px;background:#211f1ae8;color:#e8e0c8;padding:10px 12px;border:1px solid #77683f}
+h1{font-size:17px;margin:0 0 6px}
+.sub{margin:-2px 0 4px;opacity:.88;line-height:1.45}
+.sub2{margin:0 0 7px;opacity:.68;font-size:12px;line-height:1.45}
+.row{display:flex;gap:6px;margin-bottom:4px}
+label{display:flex;gap:8px;align-items:center;margin:4px 0;min-height:36px}
+label span{width:150px}
+input{flex:1;accent-color:#c7a94f;min-height:36px}
+select{flex:1;min-width:0;font:inherit;background:#3d382a;color:inherit;border:1px solid #77683f;padding:8px 10px;margin:2px 0 4px;width:100%;cursor:pointer;min-height:40px}
+#f{display:block;width:100%;margin-top:14px;padding:14px;font:inherit;font-size:17px;color:inherit;background:#8a3b25;border:1px solid #77683f;touch-action:manipulation;cursor:pointer;min-height:52px}
+.hint{margin-top:8px;font-size:12px;opacity:.65;display:flex;justify-content:space-between;gap:8px}
+.hint a{color:#d8c690;padding:6px 0;white-space:nowrap}
+@media (max-width:600px){
+#p{padding:8px 10px}
+h1{font-size:15px;margin-bottom:2px}
+.sub{font-size:12px}
+.sub2,.hint{display:none}
+select{min-height:36px;padding:5px 8px}
+label{min-height:32px;margin:1px 0}
+input{min-height:32px}
+#f{margin-top:6px;padding:10px;min-height:46px}
+}
+</style></head><body>
+<div id="p"><h1>Bat.-Châtillon 155 58</h1>
+<div class="sub">X. szintű francia önjáró löveg - Canon de 155 mm - 680 sebzés - 48 mm átütés - 490 HP</div>
+<div class="sub2">Testpáncél 16/16/12 mm - végsebesség 62 km/h - táras löveg: 3 lövedék, táron belüli újratöltés 10,00 mp, tárújratöltés 52,00 mp - lövegszög 0°/+45°, toronyfordítás 360° - robbanási szóródás (splash/AoE)</div>
+<div class="row">
+  <select id="c" aria-label="Festés">
+    <option value="#2e4a3e" selected>Francia zöld</option>
+    <option value="camo">Háromszínű álcázás</option>
+    <option value="#c9ccc4">Téli fehér</option>
+    <option value="#9a7f52">Sivatagi</option>
+    <option value="#6e5c33">Dunkelgelb</option>
+  </select>
+  <select id="z" aria-label="Felület">
+    <option value="0" selected>Sima felület</option>
+    <option value="1">Öntött felület</option>
+  </select>
+</div>
+<label><span id="tl">Torony fordítás 0°</span><input id="t" type="range" min="-180" max="180" value="0"></label>
+<label><span id="el">Ágyú emelés 18°</span><input id="e" type="range" min="0" max="45" step="0.5" value="18"></label>
+<label><span id="sl">Sebesség 0 km/h</span><input id="v" type="range" min="0" max="62" step="0.1" value="0"></label>
+<button id="f">Tűz! - tár 3/3</button>
+<div class="hint"><span>Húzd a forgatáshoz, görgő vagy csippentés a zoomhoz.</span><a href="https://wotlytics.com/tank/bat-chatillon-155-58/" target="_blank" rel="noopener">WoT adatok</a></div>
+</div>
+<canvas id="cv"></canvas>
+
+<script>
+(()=>{
+'use strict';
+const cv=document.getElementById('cv');
+const gl=cv.getContext('webgl',{antialias:true,alpha:false,depth:true,stencil:false,powerPreference:'high-performance'});
+const extDeriv=gl.getExtension('OES_standard_derivatives');
+const extAniso=gl.getExtension('EXT_texture_filter_anisotropic');
+const extInst=gl.getExtension('ANGLE_instanced_arrays'); // lánctalp+görgők egy-egy draw call
+
+// ---- Vektor & Mátrix segédek ----
+const V3={
+  sub:(a,b)=>[a[0]-b[0],a[1]-b[1],a[2]-b[2]],
+  add:(a,b)=>[a[0]+b[0],a[1]+b[1],a[2]+b[2]],
+  scale:(a,s)=>[a[0]*s,a[1]*s,a[2]*s],
+  dot:(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2],
+  cross:(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]],
+  norm:a=>{const l=Math.hypot(a[0],a[1],a[2])||1;return[a[0]/l,a[1]/l,a[2]/l]}
+};
+const M4={
+  id:(o=new Float32Array(16))=>{o.set([1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1]);return o},
+  mul:(o,a,b)=>{
+    for(let c=0;c<4;c++)for(let r=0;r<4;r++)
+      o[c*4+r]=a[r]*b[c*4]+a[4+r]*b[c*4+1]+a[8+r]*b[c*4+2]+a[12+r]*b[c*4+3];
+    return o;
+  },
+  persp:(fov,asp,n,f,o=new Float32Array(16))=>{
+    const s=1/Math.tan(fov*Math.PI/360),nf=1/(n-f);
+    o[0]=s/asp;o[1]=0;o[2]=0;o[3]=0;o[4]=0;o[5]=s;o[6]=0;o[7]=0;
+    o[8]=0;o[9]=0;o[10]=(f+n)*nf;o[11]=-1;o[12]=0;o[13]=0;o[14]=2*f*n*nf;o[15]=0;
+    return o;
+  },
+  ortho:(l,r,b,t,n,f)=>new Float32Array([2/(r-l),0,0,0, 0,2/(t-b),0,0, 0,0,-2/(f-n),0, -(r+l)/(r-l),-(t+b)/(t-b),-(f+n)/(f-n),1]),
+  lookAt:(eye,tgt,up,o=new Float32Array(16))=>{
+    let zx=eye[0]-tgt[0],zy=eye[1]-tgt[1],zz=eye[2]-tgt[2];
+    let l=Math.hypot(zx,zy,zz)||1;zx/=l;zy/=l;zz/=l;
+    let xx=up[1]*zz-up[2]*zy,xy=up[2]*zx-up[0]*zz,xz=up[0]*zy-up[1]*zx;
+    l=Math.hypot(xx,xy,xz)||1;xx/=l;xy/=l;xz/=l;
+    const yx=zy*xz-zz*xy,yy=zz*xx-zx*xz,yz=zx*xy-zy*xx;
+    o[0]=xx;o[1]=yx;o[2]=zx;o[3]=0;o[4]=xy;o[5]=yy;o[6]=zy;o[7]=0;
+    o[8]=xz;o[9]=yz;o[10]=zz;o[11]=0;
+    o[12]=-(xx*eye[0]+xy*eye[1]+xz*eye[2]);
+    o[13]=-(yx*eye[0]+yy*eye[1]+yz*eye[2]);
+    o[14]=-(zx*eye[0]+zy*eye[1]+zz*eye[2]);o[15]=1;
+    return o;
+  },
+  compose:(o,p,r,s)=>{
+    const cx=Math.cos(r[0]),sx=Math.sin(r[0]),cy=Math.cos(r[1]),sy=Math.sin(r[1]),cz=Math.cos(r[2]),sz=Math.sin(r[2]);
+    const m00=cy*cz, m01=cx*sz+sx*sy*cz, m02=sx*sz-cx*sy*cz;
+    const m10=-cy*sz, m11=cx*cz-sx*sy*sz, m12=sx*cz+cx*sy*sz;
+    const m20=sy, m21=-sx*cy, m22=cx*cy;
+    o[0]=m00*s[0];o[1]=m01*s[0];o[2]=m02*s[0];o[3]=0;
+    o[4]=m10*s[1];o[5]=m11*s[1];o[6]=m12*s[1];o[7]=0;
+    o[8]=m20*s[2];o[9]=m21*s[2];o[10]=m22*s[2];o[11]=0;
+    o[12]=p[0];o[13]=p[1];o[14]=p[2];o[15]=1;
+    return o;
+  },
+  norm3:(o,m)=>{
+    const a00=m[0],a01=m[4],a02=m[8],a10=m[1],a11=m[5],a12=m[9],a20=m[2],a21=m[6],a22=m[10];
+    const c00=a11*a22-a12*a21,c01=-(a10*a22-a12*a20),c02=a10*a21-a11*a20;
+    const c10=-(a01*a22-a02*a21),c11=a00*a22-a02*a20,c12=-(a00*a21-a01*a20);
+    const c20=a01*a12-a02*a11,c21=-(a00*a12-a02*a10),c22=a00*a11-a01*a10;
+    const d=1/((a00*c00+a01*c01+a02*c02)||1);
+    o[0]=c00*d;o[1]=c10*d;o[2]=c20*d;
+    o[3]=c01*d;o[4]=c11*d;o[5]=c21*d;
+    o[6]=c02*d;o[7]=c12*d;o[8]=c22*d;
+    return o;
+  },
+  mulVec4:(m,v)=>[
+    m[0]*v[0]+m[4]*v[1]+m[8]*v[2]+m[12]*v[3],
+    m[1]*v[0]+m[5]*v[1]+m[9]*v[2]+m[13]*v[3],
+    m[2]*v[0]+m[6]*v[1]+m[10]*v[2]+m[14]*v[3]
+  ]
+};
+
+// ---- WebGL Shaderek (PBR + ACESFilmic + PCF 2048px árnyék) ----
+function compile(type,src){const s=gl.createShader(type);gl.shaderSource(s,src);gl.compileShader(s);return s}
+function link(vs,fs){const p=gl.createProgram();gl.attachShader(p,compile(gl.VERTEX_SHADER,vs));gl.attachShader(p,compile(gl.FRAGMENT_SHADER,fs));gl.linkProgram(p);return p}
+
+const shProg=link(
+  `attribute vec3 aPos;attribute vec4 aInst0,aInst1,aInst2,aInst3;
+   uniform mat4 uLightVP,uModel;
+   void main(){gl_Position=uLightVP*uModel*mat4(aInst0,aInst1,aInst2,aInst3)*vec4(aPos,1.0);}`,
+  `precision highp float;
+   vec4 packDepth(float v){
+     vec3 f=vec3(16777216.0,65536.0,256.0);
+     vec4 r=vec4(fract(v*f),v);r.yzw-=r.xyz*(1.0/256.0);return r*(256.0/255.0);
+   }
+   void main(){gl_FragColor=packDepth(gl_FragCoord.z);}`
+);
+
+const mainProg=link(
+  `attribute vec3 aPos,aNorm;attribute vec2 aUv;
+   attribute vec4 aInst0,aInst1,aInst2,aInst3;attribute float aInstA;
+   uniform mat4 uVP,uModel,uLightVP;uniform mat3 uNormMat;
+   varying vec3 vWPos,vNorm;varying vec2 vUv;varying vec4 vShPos;varying float vInstA;
+   void main(){
+     mat4 instM=mat4(aInst0,aInst1,aInst2,aInst3);
+     vec4 wp=uModel*instM*vec4(aPos,1.0);
+     vWPos=wp.xyz;vNorm=normalize(uNormMat*(mat3(instM)*aNorm));vUv=aUv;vInstA=aInstA;
+     vShPos=uLightVP*wp;
+     gl_Position=uVP*wp;
+   }`,
+  `${extDeriv?'#extension GL_OES_standard_derivatives : enable\n':''}
+   precision highp float;
+   varying vec3 vWPos,vNorm;varying vec2 vUv;varying vec4 vShPos;varying float vInstA;
+   uniform vec3 uColor,uEye,uFlashPos,uFogCol;
+   uniform float uMetal,uRough,uAlpha,uUnlit,uHasTex,uHasBump,uBumpScale,uFlashInt,uFogOn,uAdditive;
+   uniform vec2 uUvOff;
+   uniform sampler2D uTex,uBump,uShadow;
+
+   vec3 sRGBToLin(vec3 c){return mix(c*0.07739938,pow(c*0.9478673+0.0521327,vec3(2.4)),step(vec3(0.04045),c));}
+   vec3 linToSRGB(vec3 c){return mix(c*12.92,pow(c,vec3(0.41666))*1.055-0.055,step(vec3(0.0031308),c));}
+   vec3 RRTAndODTFit(vec3 v){vec3 a=v*(v+0.0245786)-0.000090537;vec3 b=v*(0.983729*v+0.4329510)+0.238081;return a/b;}
+   vec3 ACESFilmic(vec3 col){
+     mat3 inp=mat3(
+       vec3(0.59719, 0.07600, 0.02840),
+       vec3(0.35458, 0.90834, 0.13383),
+       vec3(0.04823, 0.01566, 0.83777)
+     );
+     mat3 outp=mat3(
+       vec3( 1.60475, -0.10208, -0.00327),
+       vec3(-0.53108,  1.10813, -0.07276),
+       vec3(-0.07367, -0.00605,  1.07602)
+     );
+     col=inp*(col/0.78);col=RRTAndODTFit(col);return clamp(outp*col,0.0,1.0);
+   }
+   float unpackDepth(vec4 v){return dot(v,(255.0/256.0)/vec4(16777216.0,65536.0,256.0,1.0));}
+   float getShadow(vec3 n){
+     vec3 p=vShPos.xyz/vShPos.w*0.5+0.5;
+     if(p.x<0.0||p.x>1.0||p.y<0.0||p.y>1.0||p.z>1.0)return 1.0;
+     float bias=max(0.0020*(1.0-dot(n,normalize(vec3(9.0,14.0,7.0)))),0.0007);
+     float t=0.75/2048.0,cur=p.z-bias;
+     float sh=(cur>unpackDepth(texture2D(uShadow,p.xy+vec2(-t,-t)))?0.0:1.0)
+             +(cur>unpackDepth(texture2D(uShadow,p.xy+vec2( t,-t)))?0.0:1.0)
+             +(cur>unpackDepth(texture2D(uShadow,p.xy+vec2(-t, t)))?0.0:1.0)
+             +(cur>unpackDepth(texture2D(uShadow,p.xy+vec2( t, t)))?0.0:1.0);
+     return sh*0.25;
+   }
+   ${extDeriv?`
+   vec3 perturb(vec3 wp,vec3 n,vec2 uv){
+     vec2 dx=dFdx(uv),dy=dFdy(uv);
+     float h=uBumpScale*texture2D(uBump,uv).r;
+     float bx=uBumpScale*texture2D(uBump,uv+dx).r-h;
+     float by=uBumpScale*texture2D(uBump,uv+dy).r-h;
+     vec3 sx=dFdx(wp),sy=dFdy(wp),r1=cross(sy,n),r2=cross(n,sx);
+     float det=dot(sx,r1);
+     if(abs(det)<1e-6)return n;
+     vec3 g=sign(det)*(bx*r1+by*r2);
+     return normalize(abs(det)*n-g);
+   }`:''}
+   vec3 evalGGX(vec3 N,vec3 V,vec3 L,vec3 F0,float rough){
+     vec3 H=normalize(L+V);
+     float ndl=max(dot(N,L),0.0),ndv=max(dot(N,V),0.001),ndh=max(dot(N,H),0.0),vdh=max(dot(V,H),0.0);
+     float a=max(rough*rough,0.003);float a2=a*a;
+     float d=ndh*ndh*(a2-1.0)+1.0;
+     float D=a2/(3.14159265*d*d);
+     float gv=ndl*sqrt(a2+(1.0-a2)*ndv*ndv),gl=ndv*sqrt(a2+(1.0-a2)*ndl*ndl);
+     float G=0.5/max(gv+gl,1e-5);
+     vec3 F=F0+(1.0-F0)*pow(1.0-vdh,5.0);
+     return F*(D*G);
+   }
+   void main(){
+     vec2 uv=vUv+uUvOff;
+     vec4 tex=uHasTex>0.5?texture2D(uTex,uv):vec4(1.0);
+     vec3 alb=uColor*(uHasTex>0.5?sRGBToLin(tex.rgb):vec3(1.0));
+     float alpha=uAlpha*tex.a*vInstA;
+     if(alpha<0.02)discard;
+     vec3 col;
+     if(uUnlit>0.5){
+       col=alb;
+     }else{
+       vec3 N=normalize(vNorm);
+       ${extDeriv?'if(uHasBump>0.5)N=perturb(vWPos,N,uv*3.5);':''}
+       vec3 V=normalize(uEye-vWPos);
+       vec3 L1=normalize(vec3(9.0,14.0,7.0)),L2=normalize(vec3(-7.0,4.5,-8.0));
+       float sh=getShadow(N);
+       vec3 skyCol=vec3(0.863,0.910,0.941),gndCol=vec3(0.302,0.353,0.188);
+       vec3 hemiIrr=mix(gndCol,skyCol,N.y*0.5+0.5)*0.65*3.14159265;
+       vec3 diff=alb*(1.0-uMetal);
+       vec3 F0=mix(vec3(0.04),alb,uMetal);
+       float ndl1=max(dot(N,L1),0.0),ndl2=max(dot(N,L2),0.0);
+       vec3 c1=vec3(1.0,0.941,0.835)*1.5*3.14159265*sh;
+       vec3 c2=vec3(0.722,0.800,1.0)*0.5*3.14159265;
+       col=hemiIrr*(diff/3.14159265)
+          +ndl1*c1*(diff/3.14159265+evalGGX(N,V,L1,F0,uRough))
+          +ndl2*c2*(diff/3.14159265);
+       if(uFlashInt>0.01){
+         vec3 flv=uFlashPos-vWPos;float d=length(flv);
+         float att=max(0.0,1.0-d/14.0);att=att*att*uFlashInt;
+         col+=max(dot(N,normalize(flv)),0.0)*(diff/3.14159265)*vec3(1.0,0.647,0.251)*att*3.14159265;
+       }
+     }
+     if(uAdditive<0.5){
+       col=ACESFilmic(col);
+       col=linToSRGB(clamp(col,0.0,1.0));
+     }
+     if(uFogOn>0.5){
+       float fd=smoothstep(34.0,85.0,length(uEye-vWPos));
+       col=mix(col,uFogCol,fd);
+     }
+     gl_FragColor=vec4(clamp(col,0.0,1.0),alpha);
+   }`
+);
+
+function getLocs(p,names){const o={};for(const n of names)o[n]=gl.getUniformLocation(p,n);return o}
+const shU=getLocs(shProg,['uLightVP','uModel']);
+const shA={p:gl.getAttribLocation(shProg,'aPos'),i:[0,1,2,3].map(k=>gl.getAttribLocation(shProg,'aInst'+k))};
+const mU=getLocs(mainProg,['uVP','uModel','uNormMat','uLightVP','uEye','uColor','uTex','uHasTex','uUvOff','uBump','uHasBump','uBumpScale','uShadow','uMetal','uRough','uAlpha','uUnlit','uFlashPos','uFlashInt','uFogCol','uFogOn','uAdditive']);
+const mA={p:gl.getAttribLocation(mainProg,'aPos'),n:gl.getAttribLocation(mainProg,'aNorm'),u:gl.getAttribLocation(mainProg,'aUv'),
+  i:[0,1,2,3].map(k=>gl.getAttribLocation(mainProg,'aInst'+k)),a:gl.getAttribLocation(mainProg,'aInstA')};
+if(mA.a>=0)gl.vertexAttrib1f(mA.a,1);
+// Nem-instancingolt rajzolásnál az aInst attribútumok egységmátrixot adnak.
+for(const locs of[shA.i,mA.i])locs.forEach((loc,k)=>{if(loc>=0)gl.vertexAttrib4f(loc,k===0?1:0,k===1?1:0,k===2?1:0,k===3?1:0)});
+
+const SH_SIZE=2048,shFB=gl.createFramebuffer(),shTex=gl.createTexture(),shRB=gl.createRenderbuffer();
+gl.bindTexture(gl.TEXTURE_2D,shTex);
+gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,SH_SIZE,SH_SIZE,0,gl.RGBA,gl.UNSIGNED_BYTE,null);
+gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);
+gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+gl.bindRenderbuffer(gl.RENDERBUFFER,shRB);gl.renderbufferStorage(gl.RENDERBUFFER,gl.DEPTH_COMPONENT16,SH_SIZE,SH_SIZE);
+gl.bindFramebuffer(gl.FRAMEBUFFER,shFB);
+gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,shTex,0);
+gl.framebufferRenderbuffer(gl.FRAMEBUFFER,gl.DEPTH_ATTACHMENT,gl.RENDERBUFFER,shRB);
+gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+
+function makeTex(cnv,rep=true,aniso=false){
+  const t=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,t);
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,true);
+  gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,cnv);
+  gl.generateMipmap(gl.TEXTURE_2D);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,rep?gl.REPEAT:gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,rep?gl.REPEAT:gl.CLAMP_TO_EDGE);
+  if(aniso&&extAniso)gl.texParameterf(gl.TEXTURE_2D,extAniso.TEXTURE_MAX_ANISOTROPY_EXT,8);
+  return t;
+}
+function hex2rgb(h){const n=parseInt(h.slice(1),16);return[((n>>16)&255)/255,((n>>8)&255)/255,(n&255)/255]}
+
+function noiseTex(base,n,sp){const c=document.createElement('canvas');c.width=c.height=512;const g=c.getContext('2d');
+  g.fillStyle=base;g.fillRect(0,0,512,512);
+  for(let i=0;i<n;i++){const v=Math.random()<.5?0:255;g.fillStyle=`rgba(${v},${v},${v},${Math.random()*sp})`;
+    g.beginPath();g.arc(Math.random()*512,Math.random()*512,Math.random()**3*14+.6,0,7);g.fill()}
+  return makeTex(c);
+}
+function camoTex(){const c=document.createElement('canvas');c.width=c.height=512;const g=c.getContext('2d');
+  g.fillStyle='#6e5c33';g.fillRect(0,0,512,512);
+  for(const[col,n]of[['#4a5a34',28],['#6e4230',26]]){g.fillStyle=col;for(let i=0;i<n;i++){g.beginPath();g.ellipse(Math.random()*512,Math.random()*512,20+Math.random()*60,10+Math.random()*30,Math.random()*3,0,7);g.fill()}}
+  for(let i=0;i<3000;i++){g.fillStyle=`rgba(${Math.random()<.5?0:255},${Math.random()<.5?0:255},0,.05)`;g.fillRect(Math.random()*512,Math.random()*512,3,3)}
+  return makeTex(c);
+}
+function lawnTex(){const c=document.createElement('canvas');c.width=c.height=1024;const g=c.getContext('2d');
+  g.fillStyle='#55702d';g.fillRect(0,0,1024,1024);
+  for(let i=0;i<40;i++){g.fillStyle=`rgba(${i%2?'60,85,30':'120,105,55'},.13)`;g.beginPath();g.arc(Math.random()*1024,Math.random()*1024,40+Math.random()*110,0,7);g.fill()}
+  const pal=[];for(let i=0;i<32;i++)pal.push(`hsl(${70+Math.random()*35},45%,${18+Math.random()*30}%)`);
+  for(let i=0;i<70000;i++){const x=Math.random()*1024,y=Math.random()*1024;g.strokeStyle=pal[i&31];
+    g.lineWidth=1.3;g.beginPath();g.moveTo(x,y);g.lineTo(x+(Math.random()-.5)*5,y-3-Math.random()*10);g.stroke()}
+  return makeTex(c,true,true);
+}
+function castTex(){const c=document.createElement('canvas');c.width=c.height=256;const g=c.getContext('2d');
+  g.fillStyle='#808080';g.fillRect(0,0,256,256);
+  for(let i=0;i<6000;i++){const v=Math.random()*255|0;g.fillStyle=`rgba(${v},${v},${v},.5)`;g.fillRect(Math.random()*256,Math.random()*256,1+Math.random()*3,1+Math.random()*3)}
+  for(let i=0;i<70;i++){const v=Math.random()<.5?60:200;g.fillStyle=`rgba(${v},${v},${v},.15)`;g.beginPath();g.arc(Math.random()*256,Math.random()*256,4+Math.random()*18,0,7);g.fill()}
+  return makeTex(c);
+}
+function skyTex(){const c=document.createElement('canvas');c.width=4;c.height=256;const g=c.getContext('2d'),gr=g.createLinearGradient(0,0,0,256);
+  gr.addColorStop(0,'#4f86bd');gr.addColorStop(.5,'#b3c8d6');gr.addColorStop(1,'#b3c8d6');g.fillStyle=gr;g.fillRect(0,0,4,256);
+  return makeTex(c,false);
+}
+function roundelTex(){const c=document.createElement('canvas');c.width=c.height=256;const g=c.getContext('2d');
+  g.clearRect(0,0,256,256);
+  for(const[r,col]of[[112,'#b03030'],[78,'#f0ece0'],[42,'#274b8f']]){
+    g.fillStyle=col;g.beginPath();g.arc(128,128,r,0,7);g.fill()}
+  return makeTex(c,false);
+}
+
+const wear=noiseTex('#ececec',3200,.05),camo=camoTex(),castBump=castTex(),lawn=lawnTex();
+const Mat=(col,m=.35,r=.55,tex=wear,ext={})=>({color:hex2rgb(col),metal:m,rough:r,tex,bump:null,bumpScale:0,alpha:1,unlit:0,additive:0,fog:1,uvOff:[0,0],...ext});
+const paint=Mat('#2e4a3e',.15,.62);
+const paintSmooth=Mat('#2e4a3e',.15,.58);
+const dark=Mat('#232422',.6,.5),steel=Mat('#7d8083',.85,.35),trk=Mat('#3b372e',.72,.55),brass=Mat('#b08a42',.8,.35);
+const bore=Mat('#050505',0,1,null,{unlit:1});
+
+function uploadGeo(pos,norm,uv){
+  const makeBuf=(arr,sz)=>{const b=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,b);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(arr),gl.STATIC_DRAW);return{b,sz}};
+  return{p:makeBuf(pos,3),n:makeBuf(norm,3),u:makeBuf(uv,2),count:pos.length/3,pos,norm,uv};
+}
+// Több geometria összevonása egy draw call-lá (a részek csak alapanyagok,
+// külön nem rajzolódnak, ezért a puffereik felszabadulnak).
+function mergeGeo(parts,deleteParts=false){
+  const pos=[],norm=[],uvs=[],nm=new Float32Array(9);
+  for(const{geo,m}of parts){
+    M4.norm3(nm,m);
+    for(let i=0;i<geo.count;i++){
+      const x=geo.pos[i*3],y=geo.pos[i*3+1],z=geo.pos[i*3+2];
+      pos.push(m[0]*x+m[4]*y+m[8]*z+m[12],m[1]*x+m[5]*y+m[9]*z+m[13],m[2]*x+m[6]*y+m[10]*z+m[14]);
+      const nx=geo.norm[i*3],ny=geo.norm[i*3+1],nz=geo.norm[i*3+2];
+      let ox=nm[0]*nx+nm[3]*ny+nm[6]*nz,oy=nm[1]*nx+nm[4]*ny+nm[7]*nz,oz=nm[2]*nx+nm[5]*ny+nm[8]*nz;
+      const l=Math.hypot(ox,oy,oz)||1;norm.push(ox/l,oy/l,oz/l);
+      uvs.push(geo.uv[i*2],geo.uv[i*2+1]);
+    }
+    if(deleteParts){gl.deleteBuffer(geo.p.b);gl.deleteBuffer(geo.n.b);gl.deleteBuffer(geo.u.b)}
+  }
+  const g=uploadGeo(pos,norm,uvs);delete g.pos;delete g.norm;delete g.uv;return g;
+}
+const partM=(x,y,z,rx=0,ry=0,rz=0,sx=1,sy=1,sz=1)=>M4.compose(new Float32Array(16),[x,y,z],[rx,ry,rz],[sx,sy,sz]);
+function hexaGeo(bbl,bbr,fbr,fbl,btl,btr,ftr,ftl){
+  const pos=[],norm=[],uvs=[];
+  const q=(a,b,c,d,uM)=>{
+    const n=V3.norm(V3.cross(V3.sub(b,a),V3.sub(c,a)));
+    for(const v of[a,b,c,a,c,d]){
+      pos.push(v[0],v[1],v[2]);norm.push(n[0],n[1],n[2]);
+      uvs.push(uM===1?v[2]*.25:v[0]*.25,uM===0?v[2]*.25:v[1]*.25);
+    }
+  };
+  q(btl,btr,ftr,ftl,0);q(bbl,fbl,fbr,bbr,0);q(fbl,ftl,ftr,fbr,1);q(bbr,btr,btl,bbl,1);q(fbr,ftr,btr,bbr,2);q(bbl,btl,ftl,fbl,2);
+  return uploadGeo(pos,norm,uvs);
+}
+function loftGeo(R,flat){
+  const m=R.length,n=R[0].length,pos=[],norm=[],uvs=[];
+  let c=[0,0,0],k=0;for(const r of R)for(const p of r){c=V3.add(c,p);k++}c=V3.scale(c,1/k);
+  const vn=R.map((r,i)=>r.map((p,j)=>{
+    const a=r[(j+1)%n],b=r[(j+n-1)%n],u=R[Math.min(m-1,i+1)][j],d=R[Math.max(0,i-1)][j];
+    let q=V3.cross(V3.sub(u,d),V3.sub(a,b));if(Math.hypot(...q)<1e-9)q=V3.sub(p,c);
+    q=V3.norm(q);return V3.dot(q,V3.sub(p,c))<0?V3.scale(q,-1):q}));
+  const tri=(a,b,cc,na,nb,nc)=>{
+    const fn=V3.cross(V3.sub(b,a),V3.sub(cc,a)),l=Math.hypot(...fn);if(l<1e-9)return;
+    const ctr=V3.scale(V3.add(V3.add(a,b),cc),1/3),sg=V3.dot(fn,V3.sub(ctr,c))<0?-1:1;
+    const P=sg>0?[a,b,cc]:[a,cc,b],N=sg>0?[na,nb,nc]:[na,nc,nb],f=V3.scale(fn,sg/l),ax=f.map(Math.abs),up=ax[1]>=ax[0]&&ax[1]>=ax[2];
+    for(let t=0;t<3;t++){const p=P[t];pos.push(...p);norm.push(...(flat?f:N[t]));
+      if(up)uvs.push(p[0]*.25,p[2]*.25);else if(ax[2]>=ax[0])uvs.push(p[0]*.25,p[1]*.25);else uvs.push(p[2]*.25,p[1]*.25)}
+  };
+  for(let i=0;i<m-1;i++)for(let j=0;j<n;j++){
+    const j2=(j+1)%n,A=R[i][j],B=R[i+1][j],C=R[i+1][j2],D=R[i][j2];
+    tri(A,B,C,vn[i][j],vn[i+1][j],vn[i+1][j2]);tri(A,C,D,vn[i][j],vn[i+1][j2],vn[i][j2]);
+  }
+  return uploadGeo(pos,norm,uvs);
+}
+function boxGeo(w,h,d){const x=w/2,y=h/2,z=d/2;return hexaGeo([-x,-y,-z],[-x,-y,z],[x,-y,z],[x,-y,-z],[-x,y,-z],[-x,y,z],[x,y,z],[x,y,-z])}
+function cylGeo(r1,r2,h,n=24,open=false){
+  const pos=[],norm=[],uvs=[],y0=-h/2,y1=h/2,sl=(r1-r2)/h;
+  const pushQ=(a,b,c,d,na,nb,nc,nd,ua,ub,uc,ud)=>{pos.push(...a,...b,...c,...a,...c,...d);norm.push(...na,...nb,...nc,...na,...nc,...nd);uvs.push(...ua,...ub,...uc,...ua,...uc,...ud)};
+  for(let i=0;i<n;i++){
+    const a0=i/n*6.283185,a1=(i+1)/n*6.283185,s0=Math.sin(a0),c0=Math.cos(a0),s1=Math.sin(a1),c1=Math.cos(a1);
+    const n0=V3.norm([s0,sl,c0]),n1=V3.norm([s1,sl,c1]);
+    pushQ([r2*s0,y1,r2*c0],[r1*s0,y0,r1*c0],[r1*s1,y0,r1*c1],[r2*s1,y1,r2*c1],n0,n0,n1,n1,[i/n,1],[i/n,0],[(i+1)/n,0],[(i+1)/n,1]);
+    if(!open&&r2>0){pos.push(0,y1,0,r2*s0,y1,r2*c0,r2*s1,y1,r2*c1);norm.push(0,1,0,0,1,0,0,1,0);uvs.push(.5,.5,c0*.5+.5,s0*.5+.5,c1*.5+.5,s1*.5+.5)}
+    if(!open&&r1>0){pos.push(0,y0,0,r1*s1,y0,r1*c1,r1*s0,y0,r1*c0);norm.push(0,-1,0,0,-1,0,0,-1,0);uvs.push(.5,.5,c1*.5+.5,s1*.5+.5,c0*.5+.5,s0*.5+.5)}
+  }
+  return uploadGeo(pos,norm,uvs);
+}
+function latheGeo(pts,n=32){
+  const pos=[],norm=[],uvs=[],pn=[];
+  for(let j=0;j<pts.length;j++){
+    const p0=pts[Math.max(0,j-1)],p1=pts[Math.min(pts.length-1,j+1)],dr=p1[0]-p0[0],dy=p1[1]-p0[1],l=Math.hypot(dr,dy)||1;
+    pn.push([dy/l,-dr/l]);
+  }
+  for(let j=0;j<pts.length-1;j++){
+    const[r0,y0]=pts[j],[r1,y1]=pts[j+1],[nr0,ny0]=pn[j],[nr1,ny1]=pn[j+1];
+    for(let i=0;i<n;i++){
+      const a0=i/n*6.283185,a1=(i+1)/n*6.283185,s0=Math.sin(a0),c0=Math.cos(a0),s1=Math.sin(a1),c1=Math.cos(a1);
+      const p00=[r0*s0,y0,r0*c0],p10=[r1*s0,y1,r1*c0],p11=[r1*s1,y1,r1*c1],p01=[r0*s1,y0,r0*c1];
+      const n00=[nr0*s0,ny0,nr0*c0],n10=[nr1*s0,ny1,nr1*c0],n11=[nr1*s1,ny1,nr1*c1],n01=[nr0*s1,ny0,nr0*c1];
+      pos.push(...p10,...p00,...p01,...p10,...p01,...p11);norm.push(...n10,...n00,...n01,...n10,...n01,...n11);
+      uvs.push(i/n,(j+1)/pts.length,i/n,j/pts.length,(i+1)/n,j/pts.length,i/n,(j+1)/pts.length,(i+1)/n,j/pts.length,(i+1)/n,(j+1)/pts.length);
+    }
+  }
+  return uploadGeo(pos,norm,uvs);
+}
+function torusGeo(R,r,nR=28,nr=8){
+  const pos=[],norm=[],uvs=[];
+  const pt=(u,v)=>{const th=u*6.283185,ph=v*6.283185,ct=Math.cos(th),st=Math.sin(th),cp=Math.cos(ph),sp=Math.sin(ph);
+    return[[(R+r*cp)*ct,(R+r*cp)*st,r*sp],[cp*ct,cp*st,sp],[u,v]]};
+  for(let i=0;i<nR;i++)for(let j=0;j<nr;j++){
+    const a=pt(i/nR,j/nr),b=pt((i+1)/nR,j/nr),c=pt((i+1)/nR,(j+1)/nr),d=pt(i/nR,(j+1)/nr);
+    pos.push(...a[0],...b[0],...c[0],...a[0],...c[0],...d[0]);norm.push(...a[1],...b[1],...c[1],...a[1],...c[1],...d[1]);uvs.push(...a[2],...b[2],...c[2],...a[2],...c[2],...d[2]);
+  }
+  return uploadGeo(pos,norm,uvs);
+}
+function sphereGeo(r,w=20,h=12){
+  const pos=[],norm=[],uvs=[];
+  for(let j=0;j<h;j++)for(let i=0;i<w;i++){
+    const pt=(u,v)=>{const ph=v*Math.PI,th=u*6.283185,x=-Math.cos(th)*Math.sin(ph),y=Math.cos(ph),z=Math.sin(th)*Math.sin(ph);return[[x*r,y*r,z*r],[x,y,z],[u,1-v]]};
+    const a=pt(i/w,j/h),b=pt(i/w,(j+1)/h),c=pt((i+1)/w,(j+1)/h),d=pt((i+1)/w,j/h);
+    pos.push(...a[0],...b[0],...c[0],...a[0],...c[0],...d[0]);norm.push(...a[1],...b[1],...c[1],...a[1],...c[1],...d[1]);uvs.push(...a[2],...b[2],...c[2],...a[2],...c[2],...d[2]);
+  }
+  return uploadGeo(pos,norm,uvs);
+}
+function icoGeo(r){
+  const t=(1+Math.sqrt(5))/2,v0=[[-1,t,0],[1,t,0],[-1,-t,0],[1,-t,0],[0,-1,t],[0,1,t],[0,-1,-t],[0,1,-t],[t,0,-1],[t,0,1],[-t,0,-1],[-t,0,1]].map(V3.norm);
+  const f=[[0,11,5],[0,5,1],[0,1,7],[0,7,10],[0,10,11],[1,5,9],[5,11,4],[11,10,2],[10,7,6],[7,1,8],[3,9,4],[3,4,2],[3,2,6],[3,6,8],[3,8,9],[4,9,5],[2,4,11],[6,2,10],[8,6,7],[9,8,1]];
+  const pos=[],norm=[],uvs=[],mid=(a,b)=>V3.norm(V3.add(a,b));
+  const sub=(a,b,c)=>{const n=V3.norm(V3.cross(V3.sub(b,a),V3.sub(c,a)));for(const p of[a,b,c]){pos.push(p[0]*r,p[1]*r,p[2]*r);norm.push(...n);uvs.push(0,0)}};
+  for(const[i,j,k]of f){const a=v0[i],b=v0[j],c=v0[k],ab=mid(a,b),bc=mid(b,c),ca=mid(c,a);sub(a,ab,ca);sub(b,bc,ab);sub(c,ca,bc);sub(ab,bc,ca)}
+  return uploadGeo(pos,norm,uvs);
+}
+function planeGeo(w,h,uScale=1){
+  const x=w/2,y=h/2;
+  return uploadGeo([-x,-y,0,x,-y,0,x,y,0,-x,-y,0,x,y,0,-x,y,0],[0,0,1,0,0,1,0,0,1,0,0,1,0,0,1,0,0,1],[0,0,uScale,0,uScale,uScale,0,0,uScale,uScale,0,uScale]);
+}
+
+// ---- Színtérgráf ----
+const sceneNodes=[],opaqueList=[],decalList=[],puffList=[],addList=[];
+function node(p=null){const n={p,ch:[],pos:[0,0,0],rot:[0,0,0],scale:[1,1,1],mat:M4.id(),world:M4.id(),matOv:null,geo:null,material:null,vis:true,wVis:true,shadow:true};if(p)p.ch.push(n);else sceneNodes.push(n);return n}
+function add(p,geo,material,x=0,y=0,z=0,list=opaqueList){const n=node(p);n.geo=geo;n.material=material;n.pos=[x,y,z];list.push(n);return n}
+const _boxG=boxGeo(1,1,1);
+function box(p,w,h,d,m,x=0,y=0,z=0){const n=add(p,_boxG,m,x,y,z);n.scale=[w,h,d];return n}
+function cyl(p,r,h,m,x=0,y=0,z=0,ax='y',r2=r,segs=24){
+  const n=add(p,cylGeo(r,r2,h,segs),m,x,y,z);
+  if(ax==='x')n.rot[2]=-Math.PI/2;if(ax==='z')n.rot[0]=Math.PI/2;return n;
+}
+function rod(p,a,b,r,m){
+  const d=V3.sub(b,a),len=Math.hypot(...d)||.001,up=V3.norm(d);
+  const ref=Math.abs(up[1])>.95?[1,0,0]:[0,1,0],rt=V3.norm(V3.cross(ref,up)),fw=V3.cross(up,rt);
+  const mid=V3.scale(V3.add(a,b),.5),n=add(p,cylGeo(r,r,len,10),m);
+  n.matOv=new Float32Array([rt[0],rt[1],rt[2],0, up[0],up[1],up[2],0, fw[0],fw[1],fw[2],0, mid[0],mid[1],mid[2],1]);
+  return n;
+}
+function orientFace(n,pos,normDir){
+  const z=V3.norm(normDir),ref=Math.abs(z[1])>.95?[1,0,0]:[0,1,0],x=V3.norm(V3.cross(ref,z)),y=V3.cross(z,x);
+  n.matOv=new Float32Array([x[0],x[1],x[2],0, y[0],y[1],y[2],0, z[0],z[1],z[2],0, pos[0],pos[1],pos[2],1]);
+}
+
+const skyNode=add(null,sphereGeo(160,24,14),Mat('#ffffff',0,1,skyTex(),{unlit:1,fog:0}));
+skyNode.shadow=false;opaqueList.pop();
+const gPlane=add(null,planeGeo(180,180,26),Mat('#ffffff',0,1,lawn,{rough:1}),0,0,0);
+gPlane.rot[0]=-Math.PI/2;gPlane.shadow=false;
+
+
+// ==== Bat.-Châtillon 155 58 (WoT) - francia X. szintu onjaro loveg ====
+// Zart, hatalmas forgotorony, amely szinte az egesz testet lefedi,
+// hosszu vekony 155 mm csov harom feher csikkal, taras loveg
+// (3 lovedek), 6 futogorgo oldalankent, francia kokarda a torony
+// oldalan es a homloklemezen.
+// Aranyok a WoT referencia-render alapjan: a test csak kicsivel
+// hosszabb a toronynal - test 6,60 m hosszu, 3,28 m szeles
+// (sarvedokkel), torony 5,30 m hosszu, toronyteto 2,90 m, kupolaval
+// kb. 3,23 m. Elol csak rovid csapott homloklemez, hatul rovid
+// motorteri fedelzet marad szabadon a torony elott/mogott.
+// A torony alja (1,52 m) es a kor gyuru minden fordulasban a test
+// fedelzete (1,36 m) es a sarvedo (1,44 m) felett marad, nem klippel.
+const tank=node(null),hull=node(tank);
+const SX=1,WIDE=1;
+const lampMat=Mat('#ede8cf',0,.3,null,{unlit:1});
+const rustM=Mat('#5d4030',.3,.8);
+const redM=Mat('#a8231c',.1,.6,null),whiteM=Mat('#e8e4da',.1,.6,null);
+const roundelMat=Mat('#ffffff',0,.6,roundelTex(),{alpha:.95});
+
+function prism(poly,z0,z1,mat,parent=hull){
+  const pos=[],norm=[],uvs=[],n=poly.length;
+  const tri=(a,b,c)=>{
+    const fn=V3.cross(V3.sub(b,a),V3.sub(c,a)),l=Math.hypot(...fn);if(l<1e-9)return;
+    const f=V3.scale(fn,1/l);
+    for(const p of[a,b,c]){pos.push(...p);norm.push(...f);uvs.push(p[0]*.25,p[1]*.25)}
+  };
+  for(let i=0;i<n;i++){
+    const[x0,y0]=poly[i],[x1,y1]=poly[(i+1)%n];
+    tri([x0,y0,z1],[x1,y1,z1],[x1,y1,z0]);tri([x0,y0,z1],[x1,y1,z0],[x0,y0,z0]);
+  }
+  for(let i=1;i<n-1;i++){
+    tri([poly[0][0],poly[0][1],z1],[poly[i+1][0],poly[i+1][1],z1],[poly[i][0],poly[i][1],z1]);
+    tri([poly[0][0],poly[0][1],z0],[poly[i][0],poly[i][1],z0],[poly[i+1][0],poly[i+1][1],z0]);
+  }
+  return add(parent,uploadGeo(pos,norm,uvs),mat);
+}
+function capEnds(rings,mat,parent=hull){
+  for(const[rg,dir]of[[rings[0],-1],[rings[rings.length-1],1]]){
+    const pos=[],norm=[],uvs=[];let cy=0;for(const p of rg)cy+=p[1]/rg.length;
+    const ctr=[rg[0][0],cy,0];
+    for(let i=0;i<rg.length;i++){
+      const a=rg[i],b=rg[(i+1)%rg.length];
+      for(const v of(dir>0?[ctr,b,a]:[ctr,a,b])){
+        pos.push(v[0],v[1],v[2]);norm.push(dir,0,0);uvs.push(v[2]*.25,v[1]*.25)}
+    }
+    add(parent,uploadGeo(pos,norm,uvs),mat);
+  }
+}
+// keresztmetszet-gyuru: fuggoleges oldal, letort tetoel
+const ring=(x,hw,bot,top,ch=.12,hwBot=hw)=>[
+  [x,bot,0],[x,bot,hwBot],[x,top-ch,hw],[x,top,hw-ch],
+  [x,top,0],[x,top,-(hw-ch)],[x,top-ch,-hw],[x,bot,-hwBot]];
+
+// 1. Test: rovid, alacsony, elol csapott homloklemez, a torony
+// mogott csak rovid motorteri fedelzet racsokkal. A test 6,60 m
+// hosszu (-3,30..3,30), a torony 5,30 m, tehat csak kicsivel
+// hosszabb nala.
+{
+  const rings=[
+    ring(-3.30,1.34,.44,1.28,.10,1.22),
+    ring(-3.05,1.42,.36,1.36,.08,1.30),
+    ring(2.00,1.42,.36,1.36,.08,1.30),
+    ring(2.75,1.39,.44,1.24,.08,1.26),
+    ring(3.30,1.18,.78,.90,.10,1.00)
+  ];
+  add(hull,loftGeo(rings,true),paint);capEnds(rings,paint);
+  // homloklemez kozepgerince es also lemez
+  const glacis=box(hull,1.45,.07,2.40,paintSmooth,2.65,1.16,0);glacis.rot[2]=-.32;
+  const nose=box(hull,.80,.06,2.00,paintSmooth,3.05,.72,0);nose.rot[2]=.42;
+  for(const s of[-1,1]){
+    const sh=add(hull,torusGeo(.13,.04,20,10),dark,3.28,.68,s*.58);sh.rot[1]=Math.PI/2;
+    const rh=add(hull,torusGeo(.12,.04,18,10),dark,-3.34,.70,s*.58);rh.rot[1]=Math.PI/2;
+    box(hull,.28,.15,.10,paintSmooth,2.95,.98,s*1.04); // vonoszem-bak
+  }
+  // vezeto buvonyilasa es periszkop a homloklemezen (alacsonyan,
+  // hogy a forgotorony alja alatt elforduljon), kokarda mellette
+  const drv=cyl(hull,.30,.06,paint,2.55,1.285,-.62,'y',.30,24);drv.rot[2]=-.20;
+  const peri=box(hull,.22,.10,.30,paintSmooth,2.82,1.22,-.62);peri.rot[2]=-.45;
+  const kok=add(hull,planeGeo(.40,.40),roundelMat,0,0,0,decalList);
+  orientFace(kok,[2.95,1.13,.68],[.53,.85,0]);
+  // motorteri racsok a torony mogotti rovid fedelzeten
+  for(const s of[-1,1]){
+    box(hull,.38,.05,.95,dark,-3.08,1.33,s*.60);
+    for(let i=0;i<6;i++)box(hull,.30,.03,.08,paintSmooth,-3.08,1.36,s*.60-.38+i*.15);
+  }
+}
+
+// 2. Sarvedok, tarolok, fenyszorok, vonokabel.
+for(const s of[-1,1]){
+  box(hull,6.70,.07,.36,paintSmooth,0,1.40,s*1.46);
+  const mf=box(hull,.62,.06,.36,paintSmooth,3.18,1.26,s*1.46);mf.rot[2]=-.48;
+  const mr=box(hull,.55,.06,.36,paintSmooth,-3.20,1.27,s*1.46);mr.rot[2]=.40;
+  // oldalso tarolok a sarvedo alatt: a forgotorony alattuk fordul el
+  box(hull,1.10,.34,.28,paintSmooth,-2.20,1.12,s*1.50);
+  box(hull,1.00,.34,.28,paintSmooth,-.95,1.12,s*1.50);
+  box(hull,.75,.32,.28,paintSmooth,2.35,1.12,s*1.50);
+  for(let i=0;i<4;i++)box(hull,.05,.26,.03,dark,-2.58+i*.28,1.12,s*1.65);
+  rod(hull,[2.95,.98,s*1.44],[.70,1.18,s*1.46],.022,dark);
+  rod(hull,[.70,1.18,s*1.46],[-.70,1.20,s*1.46],.022,dark);
+  // fenyszoro a sarvedo elejen: a torony forgasi sugaran kivul esik
+  const lamp=node(hull);lamp.pos=[2.92,1.52,s*1.24];
+  box(hull,.12,.16,.12,paint,2.86,1.44,s*1.24);
+  cyl(lamp,.095,.16,dark,0,0,0,'x',.08,16);
+  cyl(lamp,.065,.03,lampMat,.085,0,0,'x',.065,16);
+  rod(hull,[2.98,1.42,s*1.10],[3.06,1.68,s*1.10],.013,steel);
+  rod(hull,[2.98,1.42,s*1.38],[3.06,1.68,s*1.38],.013,steel);
+  rod(hull,[3.06,1.68,s*1.10],[3.06,1.68,s*1.38],.013,steel);
+  cyl(hull,.065,.65,rustM,-3.05,1.14,s*1.44,'x',.065,14);
+}
+
+// 3. Torony: zart, hatalmas, 360 fokban forgathato, 5,30 m hosszu
+// (-2,70..2,60 helyi), a test kozepen ulve elol csak a rovid
+// homloklemez, hatul csak a rovid motorteri fedelzet marad szabadon.
+// A gunYaw origo a torony forgaskozeppontja.
+const gunYaw=node(hull);gunYaw.pos=[-.15,0,0];
+const turret=node(gunYaw);
+{
+  const rings=[
+    ring(-2.70,1.08,1.52,2.22,.28,1.22),
+    ring(-2.45,1.32,1.52,2.74,.36,1.40),
+    ring(-.60,1.38,1.52,2.90,.38,1.44),
+    ring(1.10,1.36,1.52,2.88,.40,1.42),
+    ring(2.05,1.18,1.52,2.72,.38,1.32),
+    ring(2.60,.82,1.68,2.44,.32,1.00)
+  ];
+  add(turret,loftGeo(rings,true),paint);capEnds(rings,paint,turret);
+  // kor alaku toronygyuru: fordulas kozben sem er a testhez/sarvedohoz
+  cyl(turret,1.42,.12,paintSmooth,-.05,1.51,0,'y',1.42,36);
+  cyl(turret,1.15,.10,paint,-.05,1.42,0,'y',1.15,32);
+  for(const s of[-1,1]){
+    // haromszog alaku elso oldallemez (pofa)
+    prism([[1.15,1.52],[2.58,1.70],[2.58,2.42],[1.85,2.86],[1.15,2.86]],
+      s>0?.58:-1.34,s>0?1.34:-.58,paint,turret);
+    // oldalso ajto kokardaval, fogantyukkal
+    box(turret,.90,1.02,.05,paintSmooth,-.30,2.08,s*1.405);
+    rod(turret,[-.65,1.84,s*1.46],[0,1.84,s*1.46],.02,steel);
+    rod(turret,[.05,2.08,s*1.46],[.05,2.34,s*1.46],.02,steel);
+    const kok=add(turret,planeGeo(.48,.48),roundelMat,-.30,2.34,s*1.44,decalList);
+    if(s<0)kok.rot[1]=Math.PI;
+    // szellozoracs a torony hatso oldalan
+    box(turret,.72,.42,.05,dark,-2.02,2.08,s*1.37);
+    for(let i=0;i<5;i++)box(turret,.62,.035,.03,paintSmooth,-2.02,1.94+i*.08,s*1.40);
+    // tarolodoboz es emeloszemek (alja a sarvedo felett fordul el)
+    box(turret,1.15,.32,.14,paintSmooth,-1.72,1.74,s*1.43);
+    const eye1=add(turret,torusGeo(.07,.022,14,8),dark,.95,2.84,s*.92);
+    const eye2=add(turret,torusGeo(.07,.022,14,8),dark,-2.15,2.60,s*.82);
+  }
+  // teto: buvonyilasok, teglalap alaku fedel, kupola geppuskaval
+  cyl(turret,.34,.07,paint,-.35,2.92,-.45,'y',.34,26);
+  cyl(turret,.28,.07,paint,1.35,2.87,-.35,'y',.28,24);
+  box(turret,1.15,.06,.95,paintSmooth,-1.55,2.84,.15);
+  for(let i=0;i<4;i++)box(turret,.05,.04,.85,dark,-1.95+i*.27,2.88,.15);
+  const cup=node(turret);cup.pos=[.65,2.90,.64];
+  cyl(cup,.36,.24,paint,0,.10,0,'y',.32,22);
+  const dome=add(cup,sphereGeo(.34,22,12),paintSmooth,0,.22,0);dome.scale=[1,.45,1];
+  cyl(cup,.24,.05,paint,-.05,.34,0,'y',.24,20);
+  box(cup,.30,.14,.20,paintSmooth,.34,.26,0);
+  rod(cup,[.45,.28,0],[1.15,.34,0],.028,dark);
+  rod(cup,[1.05,.33,0],[1.28,.35,0],.04,dark);
+  for(let i=0;i<3;i++)box(cup,.16,.08,.05,dark,.30,.16,-.18+i*.18);
+  // antenna a teto hatso reszen
+  cyl(turret,.045,.16,dark,-2.00,2.80,-.58,'y',.03,10);
+  rod(turret,[-2.00,2.86,-.58],[-2.03,4.45,-.58],.008,dark);
+  // hatso toronyajto es tarolo (alja minden fordulasban a test felett marad)
+  box(turret,.06,.85,1.05,paintSmooth,-2.68,1.94,0);
+  rod(turret,[-2.74,1.94,-.32],[-2.74,1.94,.32],.02,steel);
+  box(turret,.28,.42,1.55,paintSmooth,-2.82,1.72,0);
+}
+
+// 4. Futomu: oldalankent 6 futogorgo, elol hajtokerek, hatul
+// feszitokerek, visszatero gorgok.
+const rolls=[];
+function tangent(a,b){const dx=b.x-a.x,dy=b.y-a.y,L=Math.hypot(dx,dy),dl=Math.atan2(dy,dx),ac=Math.acos(Math.max(-1,Math.min(1,(a.r-b.r)/L)));
+  for(const t of[dl+ac,dl-ac])if(-Math.sin(t)*dx+Math.cos(t)*dy>0)return t;return dl}
+function beltLUT(cs){
+  const m=cs.length,pts=[],al=[];
+  for(let i=0;i<m;i++)al.push(tangent(cs[i],cs[(i+1)%m]));
+  const P=(i,a)=>[cs[i].x+cs[i].r*Math.cos(a),cs[i].y+cs[i].r*Math.sin(a)];
+  const push=p=>{const q=pts[pts.length-1];if(!q||Math.hypot(p[0]-q[0],p[1]-q[1])>1e-4)pts.push(p)};
+  for(let i=0;i<m;i++){
+    const a0=al[(i+m-1)%m],a1=al[i];let d=a1-a0;while(d<-1e-6)d+=6.2832;if(d<1e-6)d=0;
+    const st=Math.max(1,Math.ceil(d/.12));
+    for(let k=0;k<=st;k++)push(P(i,a0+d*k/st));
+  }
+  const L=[];let PL=0;
+  for(let i=0;i<pts.length;i++){const p0=pts[i],p1=pts[(i+1)%pts.length];L.push({x:p0[0],y:p0[1],ang:Math.atan2(p1[1]-p0[1],p1[0]-p0[0]),d:PL});PL+=Math.hypot(p1[0]-p0[0],p1[1]-p0[1])}
+  return{PL,at:(dist,out)=>{
+    const t=((dist%PL)+PL)%PL;let lo=0,hi=L.length-1;
+    while(lo<hi){const mid=(lo+hi+1)>>1;if(L[mid].d<=t)lo=mid;else hi=mid-1}
+    const a=L[lo],b=L[(lo+1)%L.length],sg=(b.d>a.d?b.d-a.d:PL-a.d)||1,f=(t-a.d)/sg;
+    let da=b.ang-a.ang;if(da>Math.PI)da-=6.2832;if(da<-Math.PI)da+=6.2832;
+    out[0]=a.x+(b.x-a.x)*f;out[1]=a.y+(b.y-a.y)*f;out[2]=a.ang+da*f;return out}};
+}
+const shoeG=mergeGeo([
+  {geo:boxGeo(.24,.08,.54),m:partM(0,0,0)},
+  {geo:boxGeo(.09,.13,.16),m:partM(0,.095,0)},
+  {geo:boxGeo(.07,.05,.48),m:partM(0,-.065,0)}],true),trk2=[];
+const roadGeo={},sprPaintGeo={},sprDarkGeo={},idlPaintGeo={},idlDarkGeo={};
+for(const s of[-1,1]){
+  roadGeo[s]=mergeGeo([
+    {geo:cylGeo(.42,.42,.17,28),m:partM(0,0,0,Math.PI/2)},
+    {geo:cylGeo(.35,.21,.17,28),m:partM(0,0,s*.09,s<0?-Math.PI/2:Math.PI/2)},
+    {geo:cylGeo(.13,.13,.30,14),m:partM(0,0,s*.07,Math.PI/2)}],true);
+  sprPaintGeo[s]=mergeGeo([
+    {geo:torusGeo(.34,.07,28,10),m:partM(0,0,s*.06)},
+    {geo:cylGeo(.13,.13,.30,14),m:partM(0,0,s*.05,Math.PI/2)}],true);
+  const teeth=[];
+  for(let k=0;k<6;k++){const a=k/6*6.2832;
+    teeth.push({geo:boxGeo(.32,.09,.10),m:partM(Math.cos(a)*.21,Math.sin(a)*.21,s*.06,0,0,a)})}
+  for(let k=0;k<14;k++){const a=k/14*6.2832;
+    teeth.push({geo:boxGeo(.10,.12,.16),m:partM(Math.cos(a)*.42,Math.sin(a)*.42,0,0,0,a)})}
+  sprDarkGeo[s]=mergeGeo(teeth,true);
+  idlPaintGeo[s]=mergeGeo([
+    {geo:cylGeo(.37,.37,.15,26),m:partM(0,0,0,Math.PI/2)},
+    {geo:torusGeo(.30,.05,26,10),m:partM(0,0,s*.08)}],true);
+  idlDarkGeo[s]=mergeGeo([{geo:cylGeo(.12,.12,.30,14),m:partM(0,0,s*.05,Math.PI/2)}],true);
+}
+for(const s of[-1,1])for(const rx of[-1.92,-1.04,-.16,.72,1.60])cyl(hull,.105,.12,paintSmooth,rx,1.14,s*1.32,'z',.105,16);
+let toff=0;
+for(const s of[-1,1]){
+  const xs=[-2.35,-1.47,-.59,.29,1.17,2.05];
+  const beltZ=s*1.34;
+  xs.forEach(x=>{
+    const g=node(hull);g.pos=[x,.45,beltZ];
+    add(g,roadGeo[s],paintSmooth);
+    rolls.push({g,r:.42});
+    const arm=box(hull,.62,.13,.10,paintSmooth,x-.18,.72,s*1.24);arm.rot[2]=.62;
+  });
+  {const g=node(hull);g.pos=[2.78,.64,beltZ];
+   add(g,sprPaintGeo[s],paintSmooth);add(g,sprDarkGeo[s],dark);
+   rolls.push({g,r:.42});}
+  {const g=node(hull);g.pos=[-2.92,.62,beltZ];
+   add(g,idlPaintGeo[s],paintSmooth);add(g,idlDarkGeo[s],dark);
+   rolls.push({g,r:.39});}
+  const B=beltLUT([...xs.map(x=>({x,y:.45,r:.48})),
+    {x:2.78,y:.64,r:.46},{x:-2.92,y:.62,r:.44}]);
+  const N=Math.round(B.PL/.26),sh=[];
+  for(let i=0;i<N;i++){const e=add(hull,shoeG,trk,0,0,beltZ);sh.push(e)}
+  trk2.push({B,N,sh});
+}
+const _tp=[0,0,0];
+function tracks(){for(const t of trk2)for(let i=0;i<t.N;i++){
+  const e=t.sh[i];t.B.at(i*t.B.PL/t.N+toff,_tp);e.pos[0]=_tp[0];e.pos[1]=_tp[1];e.rot[2]=_tp[2]}}
+tracks();
+
+// 5. Loveg: Canon de 155 mm, taras (3 lovedek). Emeles 0/+45 fok,
+// a torony 360 fokban fordul. Hosszu vekony csov ureges torkolattal,
+// feher savval a torkolat elott, nagy lovegpajzs a torony elejen.
+const elev=node(gunYaw);elev.pos=[2.20,2.24,0];
+{
+  cyl(elev,.44,1.00,paint,.16,0,0,'x',.40,32);                          // lovegpajzs
+  const bulge=add(elev,sphereGeo(.44,26,16),paint,-.26,0,0);bulge.scale=[.48,1,1];
+  const ring1=add(elev,torusGeo(.41,.045,32,10),paintSmooth,.64,0,0);ring1.rot[1]=Math.PI/2;
+  cyl(elev,.195,1.75,paintSmooth,1.12,0,0,'x',.175,26);                 // csovhuvely
+  for(const s of[-1,1])cyl(elev,.19,.16,paintSmooth,-.10,0,s*.50,'z',.19,20);
+}
+const bar=node(elev);
+{
+  const pr=[[0,-.80],[.160,-.80],[.160,.40],[.146,1.40],[.132,2.60],[.121,4.00],[.112,5.05],[.106,5.90],[0,5.90]];
+  add(bar,latheGeo(pr,36),paintSmooth).rot[2]=-Math.PI/2;
+  for(const sx of[4.62,4.96,5.30])cyl(bar,.119,.20,whiteM,sx,0,0,'x',.117,26); // harom feher csik (3 gun mark)
+  cyl(bar,.28,.55,paint,-.85,0,0,'x',.25,26);                          // zartomb a toronyban
+  const lip=add(bar,torusGeo(.086,.024,32,10),paintSmooth,5.90,0,0);lip.rot[1]=Math.PI/2;
+  const inner=cyl(bar,.068,.34,bore,5.75,0,0,'x',.064,24);inner.shadow=false;
+  const boreDisc=cyl(bar,.068,.03,bore,5.59,0,0,'x',.064,24);boreDisc.shadow=false;
+}
+const flash=node(bar);flash.pos=[6.07,0,0];flash.vis=false;
+const flMat=Mat('#ffc55a',0,1,null,{unlit:1,alpha:.94,additive:1,fog:0});
+add(flash,cylGeo(.80,0,3.6,16,true),flMat,1.9,0,0,addList).rot[2]=-Math.PI/2;
+add(flash,sphereGeo(.52,16,12),flMat,.42,0,0,addList);
+flash.ch.forEach(c=>c.shadow=false);
+
+// kilott lovedekek: taras loveg, egyszerre legfeljebb 3 lovedek
+// repulhet indirekt ivben, igazi tuzersegi granat formaban (ogiv orr,
+// hengeres test, lapos talp, rez vezetov), nem golyokent.
+const shells=[];
+for(let i=0;i<3;i++){
+  const n=node(null);n.vis=false;
+  const prof=[[.001,-.46],[.082,-.46],[.092,-.38],[.092,.05],[.086,.20],[.066,.34],[.036,.45],[.010,.52],[.001,.54]];
+  add(n,latheGeo(prof,24),Mat('#4a4d3a',.35,.55),0,0,0).rot[2]=-Math.PI/2;
+  cyl(n,.094,.06,brass,-.36,0,0,'x',.094,20);
+  shells.push({n,v:[0,0,0],on:false});
+}
+function orientShell(sh){
+  const x=V3.norm(sh.v),ref=Math.abs(x[1])>.95?[0,0,1]:[0,1,0];
+  const z=V3.norm(V3.cross(x,ref)),y=V3.cross(z,x),p=sh.n.pos;
+  sh.n.matOv=new Float32Array([x[0],x[1],x[2],0, y[0],y[1],y[2],0, z[0],z[1],z[2],0, p[0],p[1],p[2],1]);
+}
+// becsapodasi robbanas: additiv tuzgomb + megperzselt kraterfolt a
+// talajon, ami egy ideig megmarad, aztan elhalvanyul (mint a GC-nel)
+const boomMat=Mat('#ffb347',0,1,null,{unlit:1,alpha:.9,additive:1,fog:0});
+const boom=node(null);boom.vis=false;
+add(boom,sphereGeo(.55,20,14),boomMat,0,0,0,addList).shadow=false;
+const boomCoreMat=Mat('#ffe9a8',0,1,null,{unlit:1,alpha:.95,additive:1,fog:0});
+add(boom,sphereGeo(.34,16,12),boomCoreMat,0,.15,0,addList).shadow=false;
+let boomT=9;const boomPos=[0,0,0];
+const craterTex=(()=>{const c=document.createElement('canvas');c.width=c.height=256;const g=c.getContext('2d');
+  const gr=g.createRadialGradient(128,128,8,128,128,126);
+  gr.addColorStop(0,'rgba(12,9,6,.95)');gr.addColorStop(.45,'rgba(28,20,12,.85)');
+  gr.addColorStop(.75,'rgba(52,40,24,.45)');gr.addColorStop(1,'rgba(60,48,30,0)');
+  g.fillStyle=gr;g.fillRect(0,0,256,256);
+  for(let i=0;i<900;i++){const a=Math.random()*6.28,r=Math.pow(Math.random(),.6)*120;
+    g.fillStyle=`rgba(${20+Math.random()*40|0},${14+Math.random()*26|0},8,${.25+Math.random()*.5})`;
+    g.beginPath();g.arc(128+Math.cos(a)*r,128+Math.sin(a)*r,1+Math.random()*5,0,7);g.fill()}
+  return makeTex(c,false)})();
+const craters=[];
+function addCrater(x,z){
+  const m=Mat('#ffffff',0,1,craterTex,{alpha:.88,rough:1});
+  const n=add(null,planeGeo(5.6,5.6),m,x,.025,z,decalList);
+  n.rot[0]=-Math.PI/2;n.rot[2]=Math.random()*6.28;n.shadow=false;
+  craters.push({n,m,age:0,life:16});
+  if(craters.length>6){const o=craters.shift();
+    decalList.splice(decalList.indexOf(o.n),1);sceneNodes.splice(sceneNodes.indexOf(o.n),1)}
+}
+const splashRing=add(null,torusGeo(2.60,.055,44,8),Mat('#e08a3c',0,1,null,{unlit:1,alpha:.75}),0,.04,0,decalList);
+splashRing.rot[0]=Math.PI/2;splashRing.shadow=false;
+const splashCore=add(null,torusGeo(.55,.035,28,8),Mat('#e08a3c',0,1,null,{unlit:1,alpha:.7}),0,.04,0,decalList);
+splashCore.rot[0]=Math.PI/2;splashCore.shadow=false;
+
+// ---- Füst, talajpor, vezérlés ----
+const puffs=[],puffG=icoGeo(.18);
+function puff(p,v,col,size,life,grow,op){
+  if(extInst){puffs.push({pos:[p[0],p[1],p[2]],v,col,size,life,grow,op,age:0});return}
+  const m=Mat(col,0,1,null,{alpha:op});
+  const o=add(null,puffG,m,p[0],p[1],p[2],puffList);o.shadow=false;o.scale=[size,size,size];
+  sceneNodes.splice(sceneNodes.indexOf(o),1); // csak puffList-ben él, különben duplán frissül és ott ragad
+  puffs.push({o,pos:o.pos,v,col,size,life,grow,op,age:0});
+}
+
+const $=id=>document.getElementById(id);
+const elT=$('t'),elE=$('e'),elV=$('v'),elTL=$('tl'),elEL=$('el'),elSL=$('sl');
+let shot=9,flPos=[0,0,0],flInt=0;
+// Taras loveg az elonezetben is: 3 lovedek egy tarban. A valodi
+// idok (10 mp tarron belul, 52 mp tarujratoltes) az adatlapban
+// szerepelnek, az elonezet gyorsitva mutatja a tar mukodeset.
+let mag=3,magT=0;
+const elF=$('f');
+$('f').onclick=()=>{
+  if(mag<=0||magT>0)return;
+  mag--;magT=mag>0?1.4:6;shot=0;
+  const p=M4.mulVec4(bar.world,[6.20,0,0,1]),d=V3.norm(M4.mulVec4(bar.world,[1,0,0,0])),sd=V3.norm(V3.cross(d,[0,1,0]));
+  const sh=shells.find(q=>!q.on)||shells[0];
+  sh.n.pos=[p[0],p[1],p[2]];sh.v=V3.scale(d,27);sh.on=true;sh.n.vis=true;orientShell(sh);
+  for(let i=0;i<24;i++){const sp=Math.random()*8,rv=[Math.random()-.5,Math.random()-.5,Math.random()-.5];puff(p,V3.add(V3.scale(d,sp),V3.scale(rv,2.1)),'#c0b8ae',1.0,3.1,2.8,.44)}
+  for(let i=0;i<14;i++){const k=i%2?1:-1;puff(p,V3.add(V3.scale(sd,k*(2+Math.random()*4.5)),V3.scale(d,Math.random()*2)),'#c0b8ae',.75,2.4,2.4,.38)}
+  for(let i=0;i<60;i++){const a=Math.random()*6.28,sp=(1.6+Math.random()*4.8)*Math.max(.35,1-d[1]);puff([p[0]+Math.cos(a)*1.0,.15,p[2]+Math.sin(a)*1.0],[Math.cos(a)*sp,.35+Math.random()*1.0,Math.sin(a)*sp],i%2?'#a8946c':'#8c7a57',.95+Math.random(),2.4+Math.random()*2,1.7,.40)}
+};
+$('z').onchange=e=>{paint.bump=e.target.value=='1'?castBump:null;paint.bumpScale=.03};
+$('c').onchange=e=>{
+  const v=e.target.value;
+  if(v==='camo'){paint.tex=paintSmooth.tex=camo;paint.color=paintSmooth.color=[1,1,1]}
+  else{paint.tex=paintSmooth.tex=wear;paint.color=paintSmooth.color=hex2rgb(v)}
+};
+
+// ---- Kamera ----
+let th=-.82,ph=1.30,dist=innerWidth<innerHeight?18.5:17.5,last=-1e9;
+const pts=new Map(),touch=()=>last=performance.now();
+const zoom=k=>{dist=Math.min(48,Math.max(7,dist*k));touch()};
+cv.onpointerdown=e=>{cv.setPointerCapture(e.pointerId);pts.set(e.pointerId,[e.clientX,e.clientY]);touch()};
+cv.onpointermove=e=>{
+  const o=pts.get(e.pointerId);if(!o)return;const n=[e.clientX,e.clientY];
+  if(pts.size===1){th+=(n[0]-o[0])*.007;ph=Math.min(1.52,Math.max(.15,ph-(n[1]-o[1])*.007))}
+  else{const q=[...pts].find(a=>a[0]!=e.pointerId)[1],h=a=>Math.hypot(a[0]-q[0],a[1]-q[1]);zoom(h(o)/(h(n)||1))}
+  pts.set(e.pointerId,n);touch();
+};
+cv.onpointerup=cv.onpointercancel=e=>{pts.delete(e.pointerId);touch()};
+addEventListener('keydown',e=>{
+  if(/INPUT|SELECT/.test(document.activeElement.tagName))return;
+  if(e.key==='ArrowLeft'){th-=.12;touch()}else if(e.key==='ArrowRight'){th+=.12;touch()}
+  else if(e.key==='ArrowUp'){ph=Math.max(.15,ph-.08);touch()}
+  else if(e.key==='ArrowDown'){ph=Math.min(1.52,ph+.08);touch()}else return;
+  e.preventDefault();
+});
+cv.addEventListener('wheel',e=>{e.preventDefault();zoom(Math.exp(e.deltaY*.001))},{passive:false});
+
+// Teljes élesség, mint a többi modellnél: DPR legfeljebb 2, nincs
+// adaptív felbontás-csökkentés (az okozta a pixelességet telefonon,
+// ahol a DPR 2,6 körül van, így a vászon a CSS-méret felére esett).
+// Az FPS-t nem a felbontás fogta vissza, hanem a korábbi ~1800 draw
+// call (lánctalpszemek és görgők külön-külön, árnyék minden frame-ben);
+// az összevonás + instancing + csak változáskor újrarajzolt árnyék
+// után frame-enként 27 draw call marad, jóval kevesebb, mint az
+// IS-7 1544 draw call-ja ugyanekkora DPR mellett.
+function resize(){
+  const dpr=Math.min(devicePixelRatio||1,2);
+  cv.width=Math.floor(innerWidth*dpr);cv.height=Math.floor(innerHeight*dpr);
+}
+addEventListener('resize',resize);resize();
+
+const tmpN=new Float32Array(9);
+function updateGraph(n,pw,pv=true){
+  n.wVis=pv&&n.vis;
+  if(n.matOv)n.mat.set(n.matOv);else M4.compose(n.mat,n.pos,n.rot,n.scale);
+  if(pw)M4.mul(n.world,pw,n.mat);else n.world.set(n.mat);
+  for(const c of n.ch)updateGraph(c,n.world,n.wVis);
+}
+function bindBuf(loc,buf){if(loc<0)return;gl.bindBuffer(gl.ARRAY_BUFFER,buf.b);gl.enableVertexAttribArray(loc);gl.vertexAttribPointer(loc,buf.sz,gl.FLOAT,false,0,0)}
+const instGroups=[];let updateInstAll=()=>{};
+function bindInst(locs,g){gl.bindBuffer(gl.ARRAY_BUFFER,g.buf);
+  locs.forEach((loc,k)=>{if(loc<0)return;gl.enableVertexAttribArray(loc);
+    gl.vertexAttribPointer(loc,4,gl.FLOAT,false,64,k*16);extInst.vertexAttribDivisorANGLE(loc,1)})}
+function unbindInst(locs){locs.forEach((loc,k)=>{if(loc<0)return;
+  extInst.vertexAttribDivisorANGLE(loc,0);gl.disableVertexAttribArray(loc);
+  gl.vertexAttrib4f(loc,k===0?1:0,k===1?1:0,k===2?1:0,k===3?1:0)})}
+function drawShadowPass(lVP){
+  gl.bindFramebuffer(gl.FRAMEBUFFER,shFB);gl.viewport(0,0,SH_SIZE,SH_SIZE);
+  gl.clearColor(1,1,1,1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+  gl.useProgram(shProg);gl.uniformMatrix4fv(shU.uLightVP,false,lVP);
+  gl.enable(gl.CULL_FACE);gl.cullFace(gl.BACK);gl.enable(gl.DEPTH_TEST);gl.depthMask(true);
+  for(const n of opaqueList){
+    if(!n.wVis||!n.shadow||!n.geo)continue;
+    gl.uniformMatrix4fv(shU.uModel,false,n.world);
+    bindBuf(shA.p,n.geo.p);gl.drawArrays(gl.TRIANGLES,0,n.geo.count);
+  }
+  for(const g of instGroups){ // lánctalpszemek + görgők instancingolva árnyékolnak is
+    gl.uniformMatrix4fv(shU.uModel,false,hull.world);
+    bindBuf(shA.p,g.geo.p);bindInst(shA.i,g);
+    extInst.drawArraysInstancedANGLE(gl.TRIANGLES,0,g.geo.count,g.count);
+    unbindInst(shA.i);
+  }
+  gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+}
+let lastMat=null;
+function setMat(m){
+  if(m!==lastMat){lastMat=m;
+    gl.uniform3fv(mU.uColor,m.color);
+    gl.uniform1f(mU.uMetal,m.metal);gl.uniform1f(mU.uRough,m.rough);
+    gl.uniform1f(mU.uAlpha,m.alpha);gl.uniform1f(mU.uUnlit,m.unlit);
+    gl.uniform1f(mU.uFogOn,m.fog);gl.uniform1f(mU.uAdditive,m.additive);
+    gl.uniform2fv(mU.uUvOff,m.uvOff);
+    if(m.tex){gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,m.tex);gl.uniform1i(mU.uTex,0);gl.uniform1f(mU.uHasTex,1)}
+    else gl.uniform1f(mU.uHasTex,0);
+    if(m.bump){gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,m.bump);gl.uniform1i(mU.uBump,1);gl.uniform1f(mU.uHasBump,1);gl.uniform1f(mU.uBumpScale,m.bumpScale)}
+    else gl.uniform1f(mU.uHasBump,0);
+  }
+}
+function drawNode(n){
+  if(!n.wVis||!n.geo)return;
+  gl.uniformMatrix4fv(mU.uModel,false,n.world);
+  M4.norm3(tmpN,n.world);gl.uniformMatrix3fv(mU.uNormMat,false,tmpN);
+  setMat(n.material);
+  bindBuf(mA.p,n.geo.p);bindBuf(mA.n,n.geo.n);bindBuf(mA.u,n.geo.u);
+  gl.drawArrays(gl.TRIANGLES,0,n.geo.count);
+}
+const puffMatCache={},puffBuf=gl.createBuffer(),puffAlphaBuf=gl.createBuffer();
+let puffCap=256,puffAlloc=0,puffMats=new Float32Array(puffCap*16),puffAlphas=new Float32Array(puffCap);
+const IDM=M4.id(),IDN=new Float32Array([1,0,0,0,1,0,0,0,1]);
+function drawPuffs(){ // füst/por színenként egy instancingolt draw call
+  if(puffs.length>puffCap){puffCap=puffs.length*2;
+    puffMats=new Float32Array(puffCap*16);puffAlphas=new Float32Array(puffCap)}
+  const byCol=new Map();
+  for(const p of puffs){let a=byCol.get(p.col);if(!a)byCol.set(p.col,a=[]);a.push(p)}
+  gl.uniformMatrix4fv(mU.uModel,false,IDM);
+  gl.uniformMatrix3fv(mU.uNormMat,false,IDN);
+  bindBuf(mA.p,puffG.p);bindBuf(mA.n,puffG.n);bindBuf(mA.u,puffG.u);
+  for(const[col,list]of byCol){
+    list.forEach((p,i)=>{const sc=p.size+p.age*p.grow;
+      M4.compose(puffMats.subarray(i*16,i*16+16),p.pos,[0,0,0],[sc,sc,sc]);
+      puffAlphas[i]=Math.max(0,p.op*(1-p.age/p.life))});
+    gl.bindBuffer(gl.ARRAY_BUFFER,puffBuf);
+    if(puffAlloc>=puffCap)gl.bufferSubData(gl.ARRAY_BUFFER,0,puffMats.subarray(0,list.length*16));
+    else gl.bufferData(gl.ARRAY_BUFFER,puffMats,gl.DYNAMIC_DRAW);
+    gl.bindBuffer(gl.ARRAY_BUFFER,puffAlphaBuf);
+    if(puffAlloc>=puffCap)gl.bufferSubData(gl.ARRAY_BUFFER,0,puffAlphas.subarray(0,list.length));
+    else{gl.bufferData(gl.ARRAY_BUFFER,puffAlphas,gl.DYNAMIC_DRAW);puffAlloc=puffCap}
+    setMat(puffMatCache[col]||(puffMatCache[col]=Mat(col,0,1,null)));
+    bindInst(mA.i,{buf:puffBuf});
+    if(mA.a>=0){gl.bindBuffer(gl.ARRAY_BUFFER,puffAlphaBuf);gl.enableVertexAttribArray(mA.a);
+      gl.vertexAttribPointer(mA.a,1,gl.FLOAT,false,0,0);extInst.vertexAttribDivisorANGLE(mA.a,1)}
+    extInst.drawArraysInstancedANGLE(gl.TRIANGLES,0,puffG.count,list.length);
+    if(mA.a>=0){extInst.vertexAttribDivisorANGLE(mA.a,0);gl.disableVertexAttribArray(mA.a);
+      gl.vertexAttrib1f(mA.a,1)}
+    unbindInst(mA.i);
+  }
+}
+function drawInstGroup(g){ // egy draw call az összes azonos futómű-alkatrészre
+  gl.uniformMatrix4fv(mU.uModel,false,hull.world);
+  M4.norm3(tmpN,hull.world);gl.uniformMatrix3fv(mU.uNormMat,false,tmpN);
+  setMat(g.material);
+  bindBuf(mA.p,g.geo.p);bindBuf(mA.n,g.geo.n);bindBuf(mA.u,g.geo.u);
+  bindInst(mA.i,g);
+  extInst.drawArraysInstancedANGLE(gl.TRIANGLES,0,g.geo.count,g.count);
+  unbindInst(mA.i);
+}
+
+// ---- Löveg apró részei összevonva (csavarok, pajzs, cső): a löveg
+// mozgó egység, de az elev/bar-on belül minden merev.
+function mergeChildren(parent){
+  const kids=parent.ch.filter(c=>c.geo&&opaqueList.includes(c));
+  if(kids.length<2)return;
+  const groups=[];
+  for(const c of kids){
+    let g=groups.find(g=>g.material===c.material&&g.shadow===c.shadow);
+    if(!g){g={material:c.material,shadow:c.shadow,parts:[]};groups.push(g)}
+    g.parts.push({geo:c.geo,m:c.matOv?new Float32Array(c.matOv)
+      :partM(c.pos[0],c.pos[1],c.pos[2],c.rot[0],c.rot[1],c.rot[2],c.scale[0],c.scale[1],c.scale[2])});
+  }
+  const kidSet=new Set(kids);
+  parent.ch=parent.ch.filter(c=>!kidSet.has(c));
+  opaqueList.splice(0,opaqueList.length,...opaqueList.filter(n=>!kidSet.has(n)));
+  const used=new Set([...opaqueList,...decalList,...addList].map(n=>n.geo));
+  for(const c of kids)if(!used.has(c.geo)){
+    gl.deleteBuffer(c.geo.p.b);gl.deleteBuffer(c.geo.n.b);gl.deleteBuffer(c.geo.u.b)}
+  for(const g of groups)add(parent,mergeGeo(g.parts),g.material).shadow=g.shadow;
+}
+mergeChildren(turret);mergeChildren(elev);mergeChildren(bar);
+
+// ---- Statikus testrészek összevonása anyag szerint: több száz külön
+// draw call helyett anyagonként egy. Mozgó részek (löveg, görgők,
+// lánctalpszemek, matricák) külön maradnak. A kinézet változatlan.
+{
+  const dyn=new Set([gunYaw,...rolls.map(r=>r.g),...trk2.flatMap(t=>t.sh),...decalList]);
+  const groups=[],collected=new Set();
+  const collect=(n,parentM)=>{
+    if(dyn.has(n))return true;
+    const local=n.matOv?new Float32Array(n.matOv):partM(n.pos[0],n.pos[1],n.pos[2],n.rot[0],n.rot[1],n.rot[2],n.scale[0],n.scale[1],n.scale[2]);
+    const m=parentM?M4.mul(new Float32Array(16),parentM,local):local;
+    let kept=false;
+    if(n.geo&&opaqueList.includes(n)){
+      collected.add(n);
+      let g=groups.find(g=>g.material===n.material&&g.shadow===n.shadow);
+      if(!g){g={material:n.material,shadow:n.shadow,parts:[]};groups.push(g)}
+      g.parts.push({geo:n.geo,m:M4.mul(new Float32Array(16),partM(0,0,0,0,0,0,SX,1,WIDE),m)});
+    }
+    for(const c of n.ch)if(collect(c,m))kept=true;
+    return kept;
+  };
+  const keptFlags=hull.ch.map(c=>collect(c,null));
+  const remaining=opaqueList.filter(n=>!collected.has(n));
+  const usedGeos=new Set([...remaining,...decalList,...addList].map(n=>n.geo));
+  for(const n of collected)if(!usedGeos.has(n.geo)){
+    gl.deleteBuffer(n.geo.p.b);gl.deleteBuffer(n.geo.n.b);gl.deleteBuffer(n.geo.u.b);}
+  opaqueList.splice(0,opaqueList.length,...remaining);
+  hull.ch=hull.ch.filter((c,i)=>keptFlags[i]);
+  for(const g of groups)add(hull,mergeGeo(g.parts),g.material).shadow=g.shadow;
+  // anyag szerinti sorrend a kevesebb állapotváltásért; a talaj utoljára,
+  // hogy a tank mögötti része mélységteszttel kieshessen
+  const ids=new Map();for(const n of opaqueList)if(!ids.has(n.material))ids.set(n.material,ids.size);
+  opaqueList.sort((a,b)=>ids.get(a.material)-ids.get(b.material));
+  opaqueList.push(opaqueList.splice(opaqueList.indexOf(gPlane),1)[0]);
+}
+
+// ---- Futómű instancing: a ~270 lánctalpszem és a görgők korábban
+// külön draw call-ok voltak (ez fogta vissza az FPS-t telefonon).
+// Most geometriánként+anyagonként egy draw call, példányonkénti
+// mátrixszal; a mátrixok csak mozgáskor frissülnek. Ha nincs
+// ANGLE_instanced_arrays, marad a régi külön rajzolás.
+{
+  if(extInst){
+    const mk=(geo,material,count)=>{const g={geo,material,count,
+      mats:new Float32Array(count*16),buf:gl.createBuffer(),update:null};
+      instGroups.push(g);return g};
+    const upload=g=>{gl.bindBuffer(gl.ARRAY_BUFFER,g.buf);
+      if(g.allocated)gl.bufferSubData(gl.ARRAY_BUFFER,0,g.mats);
+      else{gl.bufferData(gl.ARRAY_BUFFER,g.mats,gl.DYNAMIC_DRAW);g.allocated=true}};
+    const shoeNodes=trk2.flatMap(t=>t.sh);
+    const shoeInst=mk(shoeG,trk,shoeNodes.length);
+    shoeInst.update=()=>{shoeNodes.forEach((e,i)=>
+      M4.compose(shoeInst.mats.subarray(i*16,i*16+16),e.pos,e.rot,e.scale));upload(shoeInst)};
+    const wheelMap=new Map(),wheelNodes=new Set();
+    for(const r of rolls)for(const c of r.g.ch){
+      wheelNodes.add(c);
+      let byMat=wheelMap.get(c.geo);if(!byMat)wheelMap.set(c.geo,byMat=new Map());
+      let items=byMat.get(c.material);if(!items)byMat.set(c.material,items=[]);
+      items.push(r.g);
+    }
+    for(const[geo,byMat]of wheelMap)for(const[material,items]of byMat){
+      const g=mk(geo,material,items.length);
+      g.update=()=>{items.forEach((w,i)=>
+        M4.compose(g.mats.subarray(i*16,i*16+16),w.pos,[0,0,w.rot[2]],[1,1,WIDE]));upload(g)};
+    }
+    const instNodes=new Set([...shoeNodes,...wheelNodes]);
+    opaqueList.splice(0,opaqueList.length,...opaqueList.filter(n=>!instNodes.has(n)));
+    hull.ch=hull.ch.filter(c=>!instNodes.has(c));
+    for(const r of rolls)r.g.ch=[];
+    updateInstAll=()=>{for(const g of instGroups)g.update()};
+    updateInstAll();
+  }
+}
+
+const lVP=M4.mul(new Float32Array(16),M4.ortho(-17,17,-17,17,1,48),M4.lookAt([12,16,8],[0.8,1,0],[0,1,0]));
+const fogCol=hex2rgb('#b3c8d6');
+let prev=performance.now(),spd=0,dtimer=0;
+elev.rot[2]=18*Math.PI/180;
+
+let shadowDirty=true,labelKey='';
+const eye=[0,0,0],tgt=[0,1.7,0],UP=[0,1,0],VP=new Float32Array(16),perspM=new Float32Array(16),lookM=new Float32Array(16);
+function frame(now){
+  const dt=Math.min(.05,Math.max(0,(now-prev)/1000));prev=now;
+  shot+=dt;
+  const tv=+elT.value,ev=+elE.value,kmh=+elV.value,k=Math.min(1,dt*2.4);
+  if(magT>0){magT-=dt;if(magT<=0&&mag===0)mag=3}
+  const lk=tv+'|'+ev+'|'+kmh+'|'+mag+'|'+Math.ceil(Math.max(magT,0)*2);
+  if(lk!==labelKey){labelKey=lk;
+    elF.textContent=mag===0?`Tárújratöltés... ${Math.ceil(magT)} mp`
+      :magT>0?`Következő lövedék... tár ${mag}/3`:`Tűz! - tár ${mag}/3`;
+    elTL.textContent=`Torony fordítás ${tv}°`;elEL.textContent=`Ágyú emelés ${ev}°`;
+    elSL.textContent=`Sebesség ${kmh.toFixed(1).replace('.',',')} km/h`;}
+  const gy0=gunYaw.rot[1],el0=elev.rot[2];
+  gunYaw.rot[1]+=(-tv*Math.PI/180-gunYaw.rot[1])*k;
+  elev.rot[2]+=(ev*Math.PI/180-elev.rot[2])*Math.min(1,dt*3.5);
+  if(Math.abs(gunYaw.rot[1]-gy0)>1e-5||Math.abs(elev.rot[2]-el0)>1e-5)shadowDirty=true;
+  spd+=(kmh/3.6-spd)*Math.min(1,dt*1.5);
+
+  if(spd>.01){
+    shadowDirty=true;
+    toff-=spd*dt;tracks();
+    for(const w of rolls)w.g.rot[2]-=spd*dt/w.r;
+    updateInstAll(); // példánymátrixok csak mozgáskor frissülnek
+    gPlane.material.uvOff[0]=(gPlane.material.uvOff[0]+spd*dt/(180/26))%1;
+    if((dtimer+=dt)>.08){dtimer=0;
+      for(const s of[-1,1])puff([-3.20,1.16,s*1.52],[-.6,.5,0],'#686864',.26,1.5,1.1,.3);
+      for(const s of[-1,1])puff([-3.15,.2,s*1.50],[0,.45+Math.random()*.5,(Math.random()-.5)*.8],'#9b8a68',.68,1.8,1.5,Math.min(.32,spd*.06));
+    }
+  }
+  // Az egész jármű együtt rezeg: a felépítmény mereven a testen ül.
+  tank.pos[1]=spd>.15?Math.sin(now*.022)*.005*Math.min(1,spd/2.5):0;
+
+  bar.pos[0]=shot<.08?-.38*shot/.08:shot<1.6?-.38*(1-(shot-.08)/1.52)**2:0;
+  flash.vis=shot<.11;if(flash.vis){const s=.9+Math.random()*.3;flash.scale=[s,s,s]}
+
+  const rock=shot<1.8?-.028*Math.sin(shot*14)*Math.exp(-shot*4.2):0;
+  tank.rot[2]=rock*Math.cos(gunYaw.rot[1]);tank.rot[0]=-rock*Math.sin(gunYaw.rot[1]);
+
+  for(const sh of shells)if(sh.on){sh.v[1]-=16*dt;sh.n.pos=V3.add(sh.n.pos,V3.scale(sh.v,dt));orientShell(sh);
+    if(sh.n.pos[1]<=.08){sh.on=false;sh.n.vis=false;
+      const ip=sh.n.pos;
+      boomT=0;boom.vis=true;boom.pos=[ip[0],.75,ip[2]];
+      boomPos[0]=ip[0];boomPos[1]=1.1;boomPos[2]=ip[2];
+      addCrater(ip[0],ip[2]);
+      for(let i=0;i<34;i++){const a=Math.random()*6.28,sp=1+Math.random()*4.5;
+        puff([ip[0],.5+Math.random()*.8,ip[2]],[Math.cos(a)*sp,2.5+Math.random()*5,Math.sin(a)*sp],i%3?'#e8762a':'#f5b53f',.9+Math.random(),1.1+Math.random()*.7,2.6,.55)}
+      // splash/AoE: a robbanas teruleti, nem csak a becsapodasi pontot eri
+      for(let i=0;i<56;i++){const a=Math.random()*6.28,sp=2+Math.random()*6,rr=Math.random()*1.6;
+        puff([ip[0]+Math.cos(a)*rr,.18,ip[2]+Math.sin(a)*rr],[Math.cos(a)*sp,1+Math.random()*2.6,Math.sin(a)*sp],i%3?'#8c7a57':'#5c5244',1.2+Math.random(),2.8,2.2,.5)}
+      for(let i=0;i<22;i++)puff([ip[0],.4,ip[2]],[(Math.random()-.5)*2,2.5+Math.random()*3,(Math.random()-.5)*2],'#6e6252',1.4,3.4,2.6,.48);
+    }}
+  for(let i=puffs.length;i--;){
+    const p=puffs[i];p.age+=dt;
+    p.pos[0]+=(p.v[0]-spd)*dt;p.pos[1]+=p.v[1]*dt;p.pos[2]+=p.v[2]*dt;
+    const dmp=Math.exp(-2.2*dt);p.v[0]*=dmp;p.v[1]=p.v[1]*dmp+dt*.12;p.v[2]*=dmp;
+    if(p.o){const sc=p.size+p.age*p.grow;p.o.scale=[sc,sc,sc];
+      p.o.material.alpha=Math.max(0,p.op*(1-p.age/p.life))}
+    if(p.age>p.life){if(p.o)puffList.splice(puffList.indexOf(p.o),1);puffs.splice(i,1)}
+  }
+
+  if(!pts.size&&now-last>2000)th+=dt*.16;
+  const asp=cv.width/cv.height,fov=asp<1?2*Math.atan(.52/asp)*180/Math.PI:40,ly=asp<1?1.55:1.70,ty=asp<1?-5.5:ly;
+  const q=Math.max(0,1-shot/.55)*.18;
+  eye[0]=dist*Math.sin(ph)*Math.cos(th)+(Math.random()-.5)*q;
+  eye[1]=ly+dist*Math.cos(ph)+(Math.random()-.5)*q;
+  eye[2]=dist*Math.sin(ph)*Math.sin(th);
+  tgt[1]=ty;
+  M4.mul(VP,M4.persp(fov,asp,.1,240,perspM),M4.lookAt(eye,tgt,UP,lookM));
+
+  { // splash/AoE elonezet: a varhato becsapodasi pont gyuruvel
+    const mp=M4.mulVec4(bar.world,[6.20,0,0,1]),md=V3.norm(M4.mulVec4(bar.world,[1,0,0,0]));
+    const vy=md[1]*27,tt=(vy+Math.sqrt(vy*vy+32*Math.max(mp[1],0)))/16;
+    splashRing.pos=[mp[0]+md[0]*27*tt,.04,mp[2]+md[2]*27*tt];
+    splashCore.pos=[splashRing.pos[0],.04,splashRing.pos[2]];
+    const pulse=1+Math.sin(now*.005)*.05;splashRing.scale=[pulse,pulse,1];
+  }
+  for(const n of sceneNodes)updateGraph(n,null,true);
+  for(const n of puffList)updateGraph(n,null,true);
+  if(flash.wVis){flPos=M4.mulVec4(flash.world,[0,0,0,1]);flInt=8.5*(1-shot/.11)}
+  else{flPos=[0,0,0];flInt=0}
+  if(boomT<.55){boomT+=dt;const bt=Math.min(1,boomT/.55),bs=1+bt*7;
+    boom.scale=[bs,bs*.82,bs];boomMat.alpha=.9*(1-bt);boomCoreMat.alpha=.95*(1-bt);boom.vis=bt<1;
+    flPos=boomPos;flInt=11*(1-bt)}
+  for(let i=craters.length;i--;){const c=craters[i];c.age+=dt;
+    c.m.alpha=.88*Math.max(0,Math.min(1,(c.life-c.age)/6));
+    if(c.age>=c.life){decalList.splice(decalList.indexOf(c.n),1);
+      sceneNodes.splice(sceneNodes.indexOf(c.n),1);craters.splice(i,1)}}
+
+  if(shot<2.2)shadowDirty=true; // hátrasiklás és testbillegés
+  if(shadowDirty){drawShadowPass(lVP);shadowDirty=false}
+
+  gl.viewport(0,0,cv.width,cv.height);
+  gl.clearColor(.702,.784,.839,1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+  gl.useProgram(mainProg);
+  gl.uniformMatrix4fv(mU.uVP,false,VP);gl.uniformMatrix4fv(mU.uLightVP,false,lVP);
+  gl.uniform3fv(mU.uEye,eye);gl.uniform3fv(mU.uFlashPos,flPos);gl.uniform1f(mU.uFlashInt,flInt);
+  gl.uniform3fv(mU.uFogCol,fogCol);
+  gl.activeTexture(gl.TEXTURE2);gl.bindTexture(gl.TEXTURE_2D,shTex);gl.uniform1i(mU.uShadow,2);
+
+  gl.disable(gl.BLEND);gl.depthMask(false);gl.cullFace(gl.FRONT);
+  lastMat=null;drawNode(skyNode);
+
+  gl.depthMask(true);gl.enable(gl.DEPTH_TEST);gl.cullFace(gl.BACK);
+  for(const g of instGroups)drawInstGroup(g);
+  for(const n of opaqueList)drawNode(n);
+
+  gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
+  gl.enable(gl.POLYGON_OFFSET_FILL);gl.polygonOffset(-2,-2);
+  for(const n of decalList)drawNode(n);
+  gl.disable(gl.POLYGON_OFFSET_FILL);
+
+  gl.depthMask(false);
+  if(extInst){if(puffs.length)drawPuffs()}else for(const n of puffList)drawNode(n);
+  gl.blendFunc(gl.SRC_ALPHA,gl.ONE);
+  for(const n of addList)drawNode(n);
+  gl.depthMask(true);gl.disable(gl.BLEND);
+
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+})();
+</script></body></html>

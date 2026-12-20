@@ -2,7 +2,7 @@
 
 A collection of self-contained single-file HTML 3D models. Each model is 100% offline and portable: no external scripts, no CDN, no network requests. Just open the HTML file in any browser.
 
-**Models in the collection: 15**
+**Models in the collection: 16**
 
 | Model | File |
 |---|---|
@@ -21,3 +21,4 @@ A collection of self-contained single-file HTML 3D models. Each model is 100% of
 | T95 | [T95.html](T95.html) |
 | Conqueror Gun Carriage | [Conqueror-GC.html](Conqueror-GC.html) |
 | T92 HMC | [T92-HMC.html](T92-HMC.html) |
+| Bat.-Châtillon 155 58 | [Bat-Chatillon-155-58.html](Bat-Chatillon-155-58.html) |
