@@ -2,7 +2,7 @@
 
 A collection of self-contained single-file HTML 3D models. Each model is 100% offline and portable: no external scripts, no CDN, no network requests. Just open the HTML file in any browser.
 
-**Models in the collection: 13**
+**Models in the collection: 15**
 
 | Model | File |
 |---|---|
@@ -19,3 +19,5 @@ A collection of self-contained single-file HTML 3D models. Each model is 100% of
 | ISU-152 | [ISU-152.html](ISU-152.html) |
 | Jagdtiger | [Jagdtiger.html](Jagdtiger.html) |
 | T95 | [T95.html](T95.html) |
+| Conqueror Gun Carriage | [Conqueror-GC.html](Conqueror-GC.html) |
+| T92 HMC | [T92-HMC.html](T92-HMC.html) |
