@@ -282,8 +282,10 @@ function skyTex(){const c=document.createElement('canvas');c.width=4;c.height=25
   return makeTex(c,false);
 }
 function decalTex(type){const c=document.createElement('canvas');c.width=256;c.height=128;const g=c.getContext('2d');
-  if(type==='cross'){c.width=128;g.strokeStyle='#f2efe4';g.lineWidth=14;g.strokeRect(20,20,88,88);
-    g.clearRect(38,0,52,128);g.clearRect(0,38,128,52);g.fillStyle='#1b1c1a';g.fillRect(50,24,28,80);g.fillRect(24,50,80,28)}
+  if(type==='cross'){c.width=c.height=256;g.clearRect(0,0,256,256);
+    /* Balkenkreuz mint az új Jagdtigeren: világos külső, fekete belső kereszt */
+    g.fillStyle='#e8e4d8';g.fillRect(96,40,64,176);g.fillRect(40,96,176,64);
+    g.fillStyle='#111111';g.fillRect(112,40,32,176);g.fillRect(40,112,176,32)}
   else{g.font='bold 86px Bahnschrift,Arial,sans-serif';g.textAlign='center';g.textBaseline='middle';
     g.lineWidth=11;g.strokeStyle='#f0ece0';g.strokeText('204',128,66);g.fillStyle='#8a241a';g.fillText('204',128,66)}
   return makeTex(c,false);

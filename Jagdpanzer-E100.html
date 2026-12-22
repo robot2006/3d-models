@@ -554,7 +554,7 @@ const whiteM=Mat('#e8e6da',.1,.5,null);
   const crossTex=(()=>{const c=document.createElement('canvas');c.width=c.height=256;
     const g=c.getContext('2d');g.clearRect(0,0,256,256);
     const bar=(w,h,col)=>{g.fillStyle=col;g.fillRect(128-w/2,128-h/2,w,h);g.fillRect(128-h/2,128-w/2,h,w)};
-    bar(196,64,'#e8e4d8');bar(180,48,'#1c1c1c');
+    bar(176,64,'#e8e4d8');bar(176,32,'#111111'); /* Balkenkreuz mint az új Jagdtigeren */
     return makeTex(c,false)})();
   const crossM=Mat('#ffffff',0,.6,crossTex);
   for(const s of[-1,1]){
