@@ -432,13 +432,6 @@ add(hull,hexaGeo([-3.32,1.18,-1.56],[-3.32,1.18,1.56],[2.42,1.18,1.56],[2.42,1.1
 add(hull,hexaGeo([2.42,1.18,-1.56],[2.42,1.18,1.56],[3.38,1.16,1.48],[3.38,1.16,-1.48],[2.46,1.85,-1.27],[2.46,1.85,1.27],[2.46,1.85,1.27],[2.46,1.85,-1.27]),paint);
 box(hull,.09,.07,2.98,paint,3.38,1.155,0);
 
-const crossMat=Mat('#ffffff',0,.6,decalTex('cross'));
-for(const s of[-1,1]){
-  const q=s>0?quadInfo([.4,1.18,1.56],[.4,1.85,1.27],[1.6,1.85,1.27],[1.6,1.18,1.56]):quadInfo([1.6,1.18,-1.56],[1.6,1.85,-1.27],[.4,1.85,-1.27],[.4,1.18,-1.56]);
-  const d=add(hull,planeGeo(.46,.46),crossMat,0,0,0,decalList);d.shadow=false;
-  orientFace(d,V3.add(q.ctr,V3.scale(q.n,.012)),q.n);
-}
-
 const spGeo=sphereGeo(.12,14,10),ringT=torusGeo(.045,.014,14,6);
 for(const s of[-1,1]){
   cyl(hull,.25,.28,paintSmooth,2.84,.72,s*.95,'z',.19,20);
@@ -559,8 +552,14 @@ add(tur,hexaGeo([-.22,.02,-1.23],[-.22,.02,1.23],[.40,.02,1.18],[.40,.02,-1.18],
 add(tur,hexaGeo([-1.78,.09,-.86],[-1.78,.09,.86],[-.22,.02,1.23],[-.22,.02,-1.23],[-1.56,.87,-.61],[-1.56,.87,.61],[-.22,.91,.87],[-.22,.91,-.87]),paint);
 add(tur,hexaGeo([-1.94,.10,-.64],[-1.94,.10,.64],[-1.78,.09,.86],[-1.78,.09,-.86],[-1.70,.87,-.45],[-1.70,.87,.45],[-1.56,.87,.61],[-1.56,.87,-.61]),paint);
 
+// Balkenkreuz a torony oldalának középső, döntött falán, WoT mintára.
+// A 204-es toronyszám és a tartalék lánctagok a torony hátsó oldalán
+// vannak mögötte, így semmi nem takarja ki az emblémát.
+const crossMat=Mat('#ffffff',0,.6,decalTex('cross'));
 const numMat=Mat('#ffffff',0,.6,decalTex('num'));
 for(const s of[-1,1]){
+  const cross=add(tur,planeGeo(.48,.48),crossMat,0,0,0,decalList);cross.shadow=false;
+  orientFace(cross,[.101,.467,s*1.052],[.04,.35,s*.94]);
   const q=s>0?quadInfo([-1.78,.09,.86],[-1.56,.87,.61],[-.22,.91,.87],[-.22,.02,1.23]):quadInfo([-.22,.02,-1.23],[-.22,.91,-.87],[-1.56,.87,-.61],[-1.78,.09,-.86]);
   const pNum=V3.add(q.ctr,[.45,.04,0]);
   const d=add(tur,planeGeo(.76,.38),numMat,0,0,0,decalList);d.shadow=false;

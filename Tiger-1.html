@@ -461,13 +461,6 @@ cyl(hull,.06,.02,Mat('#ede8cf',0,.3,null,{unlit:1}),2.59,1.38,-.52,'x');
 // Vezető & rádiós tetőnyílás + periszkóp
 for(const s of[-1,1]){cyl(hull,.22,.045,paintSmooth,1.72,1.86,s*.56);cyl(hull,.12,.03,steel,1.72,1.89,s*.56);box(hull,.14,.04,.16,dark,1.98,1.86,s*.56)}
 
-// Balkenkreuz matricák az oldalfalakon
-const crossMat=Mat('#ffffff',0,.6,decalTex('cross'));
-for(const s of[-1,1]){
-  const d=add(hull,planeGeo(.46,.46),crossMat,1.0,1.52,s*1.582,decalList);d.shadow=false;
-  if(s<0)d.rot[1]=Math.PI;
-}
-
 // Sárvédők (elöl/hátul csuklós), oldalsó keskeny láncvédők, vontatókábelek, szerszámos doboz
 for(const s of[-1,1]){
   box(hull,5.20,.032,.30,paintSmooth,-.05,1.16,s*1.71);
@@ -588,10 +581,15 @@ box(tur,.10,.76,1.50,paint,.90,.41,0).rot[2]=.085; // Kismértékben döntött h
 box(tur,.36,.52,1.12,paintSmooth,-1.48,.43,0);
 for(let i=0;i<4;i++)box(tur,.37,.02,1.08,dark,-1.48,.24+i*.12,0);
 
-// Toronyszám (204) + tartalék lánctagok a torony oldalain (Ausf. E)
+// Balkenkreuz a torony oldalán elöl, WoT mintára, a toronyoldal
+// ferde elülső szakaszára igazítva. A 204-es toronyszám és a tartalék
+// lánctagok mögötte vannak, így semmi nem takarja ki az emblémát.
+const crossMat=Mat('#ffffff',0,.6,decalTex('cross'));
 const numMat=Mat('#ffffff',0,.6,decalTex('num'));
 for(const s of[-1,1]){
-  const d=add(tur,planeGeo(.72,.36),numMat,-.08,.44,s*1.265,decalList);d.shadow=false;
+  const cross=add(tur,planeGeo(.42,.42),crossMat,0,0,0,decalList);cross.shadow=false;
+  orientFace(cross,[.443,.42,s*1.194],[.169,0,s*.986]);
+  const d=add(tur,planeGeo(.72,.36),numMat,-.16,.44,s*1.265,decalList);d.shadow=false;
   if(s<0)d.rot[1]=Math.PI;
   for(let i=0;i<5;i++){
     const a=(s>0?1:-1)*(1.85+i*.20);

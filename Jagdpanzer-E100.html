@@ -542,6 +542,7 @@ const whiteM=Mat('#e8e6da',.1,.5,null);
     for(const y of[1.85,2.25,2.65]){
       const xMax=1.05-(y-1.44)*.952-.28;
       for(let x=-3.45;x<xMax;x+=.58){
+        if(y>2&&x>-2.55&&x<-1.55)continue; // a Balkenkreuz sávja szabadon marad
         const b=box(hull,.17,.05,.06,paintSmooth,x,y,s*(hw(y)+.02));b.rot[0]=-s*.256;
         const t=box(hull,.05,.11,.05,paintSmooth,x+.05,y-.05,s*(hw(y)+.075));t.rot[0]=-s*.256;
       }
@@ -550,7 +551,9 @@ const whiteM=Mat('#e8e6da',.1,.5,null);
     for(const x of[-3.40,-2.25,-1.10])box(hull,.09,.12,.07,dark,x,2.90,s*(hw(2.90)+.03));
     const tb=box(hull,1.10,.19,.09,paintSmooth,-3.55,1.66,s*(hw(1.66)+.045));tb.rot[0]=-s*.256;
   }
-  // Balkenkreuz a kazamata hátsó oldalán
+  // Balkenkreuz a felső felépítmény oldalának közepén, WoT mintára.
+  // Tornya nincs, ez a torony megfelelője; a rögzítőhorgok ezen a
+  // sávon kimaradnak, a tisztítórúd feljebb fut, így semmi nem takarja.
   const crossTex=(()=>{const c=document.createElement('canvas');c.width=c.height=256;
     const g=c.getContext('2d');g.clearRect(0,0,256,256);
     const bar=(w,h,col)=>{g.fillStyle=col;g.fillRect(128-w/2,128-h/2,w,h);g.fillRect(128-h/2,128-w/2,h,w)};
@@ -558,8 +561,8 @@ const whiteM=Mat('#e8e6da',.1,.5,null);
     return makeTex(c,false)})();
   const crossM=Mat('#ffffff',0,.6,crossTex);
   for(const s of[-1,1]){
-    const d=add(hull,planeGeo(.54,.54),crossM,0,0,0,decalList);d.shadow=false;
-    orientFace(d,[-3.92,2.70,s*(hw(2.70)+.015)],[0,.254,s*.967]);
+    const d=add(hull,planeGeo(.74,.74),crossM,0,0,0,decalList);d.shadow=false;
+    orientFace(d,[-2.05,2.32,s*(hw(2.32)+.02)],[0,.254,s*.967]);
   }
 }
 
