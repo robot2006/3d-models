@@ -2,7 +2,7 @@
 
 A collection of self-contained single-file HTML 3D models. Each model is 100% offline and portable: no external scripts, no CDN, no network requests. Just open the HTML file in any browser.
 
-**Models in the collection: 18**
+**Models in the collection: 19**
 
 | Model | File |
 |---|---|
@@ -24,3 +24,4 @@ A collection of self-contained single-file HTML 3D models. Each model is 100% of
 | Bat.-Châtillon 155 58 | [Bat-Chatillon-155-58.html](Bat-Chatillon-155-58.html) |
 | Type 5 Heavy | [Type-5-Heavy.html](Type-5-Heavy.html) |
 | FV230 Canopener | [FV230-Canopener.html](FV230-Canopener.html) |
+| WT auf E 100 | [WT-auf-E100.html](WT-auf-E100.html) |
