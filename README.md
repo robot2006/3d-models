@@ -4,6 +4,14 @@ A collection of self-contained single-file HTML 3D models. Each model is 100% of
 
 **Models in the collection: 21**
 
+## Download all models (zip)
+
+Always fresh zip package with all models plus this README:
+
+**[Download 3d-models.zip](https://github.com/robot2006/3d-models/releases/download/latest-models/3d-models.zip)**
+
+The zip is rebuilt and the release is updated automatically by GitHub Actions on every push to main, so it always contains the current models.
+
 | Model | File |
 |---|---|
 | Pz.Kpfw. VIII Maus | [Maus.html](Maus.html) |
