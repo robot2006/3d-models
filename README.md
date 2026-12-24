@@ -2,7 +2,7 @@
 
 A collection of self-contained single-file HTML 3D models. Each model is 100% offline and portable: no external scripts, no CDN, no network requests. Just open the HTML file in any browser.
 
-**Models in the collection: 20**
+**Models in the collection: 21**
 
 | Model | File |
 |---|---|
@@ -26,3 +26,4 @@ A collection of self-contained single-file HTML 3D models. Each model is 100% of
 | FV230 Canopener | [FV230-Canopener.html](FV230-Canopener.html) |
 | WT auf E 100 | [WT-auf-E100.html](WT-auf-E100.html) |
 | Object 268 Version 4 | [Object-268-Version-4.html](Object-268-Version-4.html) |
+| Landkreuzer P.1000 Ratte | [Landkreuzer-P1000-Ratte.html](Landkreuzer-P1000-Ratte.html) |
